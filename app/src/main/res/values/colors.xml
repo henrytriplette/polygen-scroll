@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app opens dark by default, so the splash is black whatever the system theme is. -->
+<resources>
+    <color name="pg_bg">#FF000000</color>
+    <color name="pg_icon_bg">#FF000000</color>
+</resources>
