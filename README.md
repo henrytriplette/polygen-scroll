@@ -47,6 +47,10 @@ Everything is free and on the device: no account, no uploads, no subscription, n
 - **Panels are drawn, not sliced.** Export renders each panel separately from the shared coordinate
   space. A 20-panel post never needs a 20-panel bitmap, and a photo crossing a seam lands on the
   same pixel from both sides.
+- **Photos are decoded for the size they occupy.** Off-screen items are skipped, and the editor
+  decodes each photo for its size on screen in power-of-two steps, showing the nearest size it has
+  until the right one lands. A GPU only keeps a screenful or two of textures, so anything larger
+  gets re-uploaded on every frame. Export skips everything outside the panel it is drawing.
 - **The document is immutable.** A history entry is the previous `Project`; a gesture updates it
   live and pushes one entry when the finger lifts.
 - **Projects own their photos.** Each is a folder of `project.json`, `thumb.jpg` and `photos/`.
@@ -73,6 +77,23 @@ Everything is free and on the device: no account, no uploads, no subscription, n
 
 Release builds read signing from `keystore.properties` or the `POLYGEN_*` environment variables,
 like the sibling apps; without either the release APK is left unsigned.
+
+## Heavy projects
+
+Measured on the release build through the real photo picker, on an emulator (Pixel 8 profile, API
+36) with 2.5 GB of RAM, using true 50 MP JPEGs. The 6 GB row is a cold boot with more memory.
+
+| Test | Before tuning | After |
+| --- | --- | --- |
+| Import 40 photos, peak memory | 736 MB | 314 MB (37 photos, about 0.8 s each) |
+| Panning 40 photos, typical frame | 250 ms | 17 ms on small frames, the same as an empty canvas |
+| Panning, 20 panels with 40 large frames (6 GB) | not measured | 17 ms, the same as an empty canvas |
+| Export 17 panels at 1440 JPG | 121 s | 8.6 s, every pixel identical to the slow export |
+| Export 20 panels with 40 large frames at 1440 PNG | not measured | 19.8 s, 403 MB peak |
+
+Occasional long frames remain in these runs, but an empty canvas and Android's own Settings show
+them at the same rate on that emulator, so they can't be told apart from the app here. Smoothness
+on a real phone hasn't been measured.
 
 ## Not in this version
 

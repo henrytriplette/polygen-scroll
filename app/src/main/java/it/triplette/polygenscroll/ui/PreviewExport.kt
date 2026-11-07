@@ -47,6 +47,7 @@ import it.triplette.polygenscroll.data.ExportFormat
 import it.triplette.polygenscroll.data.PreviewPhotos
 import it.triplette.polygenscroll.export.Exporter
 import it.triplette.polygenscroll.export.ExportOptions
+import it.triplette.polygenscroll.model.Bounds
 import it.triplette.polygenscroll.model.PANEL_W
 import it.triplette.polygenscroll.model.Project
 import it.triplette.polygenscroll.render.RenderMode
@@ -100,7 +101,7 @@ fun PreviewLayer(project: Project, photos: PreviewPhotos, onBack: () -> Unit, on
                             save()
                             scale(scale, scale)
                             clipRect(0f, 0f, project.width, project.height)
-                            renderer.draw(this, project, photos, RenderMode.EXPORT)
+                            renderer.draw(this, project, photos, RenderMode.EXPORT, outputScale = scale)
                             restore()
                         }
                     }
@@ -116,7 +117,8 @@ fun PreviewLayer(project: Project, photos: PreviewPhotos, onBack: () -> Unit, on
                                 scale(scale, scale)
                                 translate(-page * PANEL_W, 0f)
                                 clipRect(0f, 0f, project.width, project.height)
-                                renderer.draw(this, project, photos, RenderMode.EXPORT)
+                                val thisPage = Bounds(page * PANEL_W, 0f, (page + 1) * PANEL_W, project.height)
+                                renderer.draw(this, project, photos, RenderMode.EXPORT, outputScale = scale, visible = thisPage)
                                 restore()
                             }
                         }

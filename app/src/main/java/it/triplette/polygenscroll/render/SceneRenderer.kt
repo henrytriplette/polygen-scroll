@@ -11,6 +11,7 @@ import android.graphics.Shader
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import it.triplette.polygenscroll.model.Bounds
 import it.triplette.polygenscroll.model.Item
 import it.triplette.polygenscroll.model.Project
 import it.triplette.polygenscroll.model.TextAlign
@@ -60,12 +61,32 @@ class SceneRenderer {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<TextKey, StaticLayout>?) = size > 64
     }
 
-    /** Draws the canvas in project coordinates; the caller sets up translation and scale. */
-    fun draw(canvas: Canvas, project: Project, photos: PhotoSource, mode: RenderMode, outputScale: Float = 1f) {
+    /**
+     * Draws the canvas in project coordinates; the caller sets up translation and scale.
+     * `outputScale` is output pixels per canvas unit, which decides how large a photo is asked for.
+     * Items entirely outside `visible` are skipped, so their photos are never even requested.
+     */
+    fun draw(
+        canvas: Canvas,
+        project: Project,
+        photos: PhotoSource,
+        mode: RenderMode,
+        outputScale: Float = 1f,
+        visible: Bounds? = null,
+    ) {
         drawGround(canvas, project)
         project.items.forEach { item ->
-            if (!item.hidden) drawItem(canvas, project, item, photos, mode, outputScale)
+            if (!item.hidden && (visible == null || mayShow(item, visible))) {
+                drawItem(canvas, project, item, photos, mode, outputScale)
+            }
         }
+    }
+
+    private fun mayShow(item: Item, visible: Bounds): Boolean {
+        val b = item.box.bounds()
+        // A drop shadow reaches past the box.
+        val reach = if (item is Item.Photo && item.shadow) min(item.box.w, item.box.h) * SHADOW_REACH else 0f
+        return Bounds(b.left - reach, b.top - reach, b.right + reach, b.bottom + reach).overlaps(visible)
     }
 
     private fun drawGround(canvas: Canvas, project: Project) {
@@ -116,7 +137,7 @@ class SceneRenderer {
             paint.color = if (item.border > 0f) item.borderColor else 0xFF808080.toInt()
             paint.alpha = alpha
             val m = min(b.w, b.h)
-            paint.setShadowLayer(m * 0.04f, 0f, m * 0.018f, 0x66000000)
+            paint.setShadowLayer(m * SHADOW_BLUR, 0f, m * SHADOW_DROP, 0x66000000)
             canvas.drawRoundRect(rect, rx, ry, paint)
             paint.clearShadowLayer()
         }
@@ -268,6 +289,10 @@ class SceneRenderer {
     }
 
     private companion object {
+        const val SHADOW_BLUR = 0.04f
+        const val SHADOW_DROP = 0.018f
+        const val SHADOW_REACH = SHADOW_BLUR + SHADOW_DROP
+
         val SAMPLE_TONES = intArrayOf(
             0xFF6E6E6E.toInt(), 0xFF8F8A84.toInt(), 0xFF4E5358.toInt(), 0xFFB3AEA6.toInt(),
             0xFF3A3A3A.toInt(), 0xFF9AA1A6.toInt(), 0xFF5F574F.toInt(), 0xFFCBC6BE.toInt(),

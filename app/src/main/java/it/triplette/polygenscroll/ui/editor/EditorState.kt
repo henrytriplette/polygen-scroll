@@ -343,7 +343,8 @@ class EditorState(
             )
         }
         commit(project.copy(items = project.items + added))
-        selectedId = added.last().id
+        // A batch leaves nothing selected, so the next swipe pans instead of dragging one photo.
+        selectedId = added.singleOrNull()?.id
     }
 
     fun addFrame() {

@@ -85,7 +85,6 @@ fun EditorScreen(app: AppState, initial: Project) {
         app.attachEditor(state, photos)
         onDispose { app.detachEditor() }
     }
-    LaunchedEffect(state.project.photoFiles.size) { photos.setBudgetFor(state.project.photoFiles.size) }
 
     fun importInto(uris: List<Uri>, apply: (List<it.triplette.polygenscroll.data.Imported>) -> Unit) {
         if (uris.isEmpty()) return

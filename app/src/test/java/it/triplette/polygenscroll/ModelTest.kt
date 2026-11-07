@@ -1,5 +1,6 @@
 package it.triplette.polygenscroll
 
+import it.triplette.polygenscroll.model.Bounds
 import it.triplette.polygenscroll.model.Box
 import it.triplette.polygenscroll.model.Ground
 import it.triplette.polygenscroll.model.Item
@@ -90,6 +91,22 @@ class ModelTest {
         val box = Box(0f, 0f, 200f, 20f, 90f)
         assertTrue(box.contains(0f, 90f))
         assertFalse(box.contains(90f, 0f))
+    }
+
+    @Test
+    fun overlapIgnoresBoundsThatOnlyTouch() {
+        val panel = Bounds(1080f, 0f, 2160f, 1350f)
+        assertTrue(Box(1080f, 600f, 100f, 100f).bounds().overlaps(panel))
+        assertFalse(Box(1030f, 600f, 100f, 100f).bounds().overlaps(panel))
+        assertFalse(Box(1500f, 2000f, 100f, 100f).bounds().overlaps(panel))
+    }
+
+    @Test
+    fun aRotatedBoxReachesPanelsItsCentreIsNotOn() {
+        val panel = Bounds(1080f, 0f, 2160f, 1350f)
+        val lying = Box(900f, 600f, 600f, 40f)
+        assertTrue(lying.bounds().overlaps(panel))
+        assertFalse(lying.copy(rot = 90f).bounds().overlaps(panel))
     }
 
     @Test

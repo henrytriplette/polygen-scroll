@@ -31,6 +31,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import it.triplette.polygenscroll.data.PreviewPhotos
+import it.triplette.polygenscroll.model.Bounds
 import it.triplette.polygenscroll.model.Item
 import it.triplette.polygenscroll.model.PANEL_W
 import it.triplette.polygenscroll.render.Fonts
@@ -90,7 +91,8 @@ fun EditorCanvas(
             clipRect(canvasRect.left, canvasRect.top, canvasRect.right, canvasRect.bottom)
             translate(v.x, v.y)
             scale(v.scale, v.scale)
-            renderer.draw(this, project, photos, RenderMode.EDIT)
+            val inView = Bounds((0f - v.x) / v.scale, (0f - v.y) / v.scale, (size.width - v.x) / v.scale, (size.height - v.y) / v.scale)
+            renderer.draw(this, project, photos, RenderMode.EDIT, outputScale = v.scale, visible = inView)
             restore()
 
             // Panel numbers above the canvas, so the current swipe is always known.

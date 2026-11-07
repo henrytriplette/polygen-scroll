@@ -7,7 +7,10 @@ import kotlin.math.sin
 
 data class Vec(val x: Float, val y: Float)
 
-data class Bounds(val left: Float, val top: Float, val right: Float, val bottom: Float)
+data class Bounds(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    fun overlaps(other: Bounds): Boolean =
+        left < other.right && other.left < right && top < other.bottom && other.top < bottom
+}
 
 /** A rotated rectangle: centre, size, and rotation in degrees about the centre. */
 data class Box(val cx: Float, val cy: Float, val w: Float, val h: Float, val rot: Float = 0f) {

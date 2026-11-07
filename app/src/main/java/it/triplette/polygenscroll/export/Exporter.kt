@@ -13,6 +13,7 @@ import androidx.core.content.FileProvider
 import it.triplette.polygenscroll.data.ExportFormat
 import it.triplette.polygenscroll.data.ExportPhotos
 import it.triplette.polygenscroll.data.ProjectStore
+import it.triplette.polygenscroll.model.Bounds
 import it.triplette.polygenscroll.model.PANEL_W
 import it.triplette.polygenscroll.model.Project
 import it.triplette.polygenscroll.render.RenderMode
@@ -49,17 +50,24 @@ class Exporter(private val context: Context, private val store: ProjectStore) {
         val renderer = SceneRenderer()
         val bitmap = Bitmap.createBitmap(options.width, outH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        for (i in 0 until project.panels) {
-            coroutineContext.ensureActive()
-            onProgress(i + 1)
-            bitmap.eraseColor(0)
-            canvas.save()
-            canvas.scale(scale, scale)
-            canvas.translate(-i * PANEL_W, 0f)
-            canvas.clipRect(0f, 0f, project.width, project.height)
-            renderer.draw(canvas, project, photos, RenderMode.EXPORT, scale)
-            canvas.restore()
-            sink(i, bitmap)
+        try {
+            for (i in 0 until project.panels) {
+                coroutineContext.ensureActive()
+                onProgress(i + 1)
+                bitmap.eraseColor(0)
+                canvas.save()
+                canvas.scale(scale, scale)
+                canvas.translate(-i * PANEL_W, 0f)
+                canvas.clipRect(0f, 0f, project.width, project.height)
+                // Only what lands on this panel, so a long post decodes each photo once or twice.
+                val panel = Bounds(i * PANEL_W, 0f, (i + 1) * PANEL_W, project.height)
+                renderer.draw(canvas, project, photos, RenderMode.EXPORT, scale, panel)
+                canvas.restore()
+                sink(i, bitmap)
+            }
+        } finally {
+            photos.release()
+            bitmap.recycle()
         }
     }
 

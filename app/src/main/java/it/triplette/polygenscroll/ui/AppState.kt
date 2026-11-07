@@ -15,6 +15,7 @@ import it.triplette.polygenscroll.data.ProjectStore
 import it.triplette.polygenscroll.data.Settings
 import it.triplette.polygenscroll.data.ThemeMode
 import it.triplette.polygenscroll.export.Exporter
+import it.triplette.polygenscroll.model.Bounds
 import it.triplette.polygenscroll.model.Box
 import it.triplette.polygenscroll.model.Item
 import it.triplette.polygenscroll.model.MAX_PANELS
@@ -157,7 +158,12 @@ class AppState(context: Context) {
         }
     }
 
+    /** The project the thumbnail on disk shows, so backgrounding unchanged work costs nothing. */
+    @Volatile
+    private var thumbnailed: Project? = null
+
     private fun writeThumbnail(project: Project, photos: PreviewPhotos) {
+        if (project === thumbnailed) return
         val h = 420f
         val scale = h / project.height
         val w = min(project.width * scale, 4096f)
@@ -165,9 +171,12 @@ class AppState(context: Context) {
         val canvas = Canvas(bitmap)
         canvas.scale(scale, scale)
         canvas.clipRect(0f, 0f, project.width, project.height)
-        val source = PhotoSource { file, _, _ -> photos.getBlocking(file) }
-        SceneRenderer().draw(canvas, project, source, RenderMode.EDIT)
+        val source = PhotoSource { file, needW, needH -> photos.getBlocking(file, needW, needH) }
+        val inThumb = Bounds(0f, 0f, bitmap.width / scale, project.height)
+        SceneRenderer().draw(canvas, project, source, RenderMode.EDIT, scale, inThumb)
         store.thumb(project.id).outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        bitmap.recycle()
+        thumbnailed = project
     }
 
     // --- creating -----------------------------------------------------------------------------
