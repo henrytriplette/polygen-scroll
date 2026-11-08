@@ -15,14 +15,18 @@ Everything is free and on the device: no account, no uploads, no subscription, n
 ## What it does
 
 - **One continuous canvas.** Up to 20 panels in 4:5, 3:4, 1:1 or 9:16. Seams are dashed red lines;
-  anything can straddle them.
+  anything can straddle them. Panels can be inserted, duplicated, deleted or moved anywhere in the
+  post, and their contents travel with them.
 - **Three quick starts.** *Panorama* works out how many panels one wide photo fills. *Photo dump*
   flows up to 40 photos into justified rows across the seams. *Blank* starts empty.
 - **312 templates** in six groups (Seamless, Grids, Editorial, Scrapbook, Film, Minimal), each
   redrawn for all four ratios. *Fill with photos* fills every empty frame in one go; tap any frame
   to fill or replace just that one.
-- **Freeform editing.** Photos, frames, text and 56 vector stickers and overlays (grain, halftone,
-  tape, film, labels), with crop, corners, mats, shadows, opacity, layers and locking.
+- **Freeform editing.** Photos, frames, text in 17 typefaces, 56 vector stickers and overlays
+  (grain, halftone, tape, film, labels) and over 300 emoji, with crop, corners, mats, shadows,
+  opacity, layers and locking. Hold a photo to carry it onto another frame and swap the two.
+- **Video in frames.** Any frame takes a clip. Panels with video export as MP4, so a post can mix
+  stills and moving panels.
 - **Seam-aware snapping** to panel edges and centres, the canvas and other items, with guide lines.
 - **Undo and redo** for every change, 200 steps.
 - **Autosave.** Writes are atomic, and the open project comes back after the system kills the app.
@@ -35,6 +39,7 @@ Everything is free and on the device: no account, no uploads, no subscription, n
 | --- | --- |
 | Tap | Select. An empty frame opens the photo picker |
 | Double tap | Recrop a photo, edit text |
+| Hold a photo, then drag | Carry it onto another frame to swap them; hold at the screen edge to scroll |
 | Drag | Move the selected item. Anywhere else pans, so swiping can't knock things out of place |
 | Corner / edge / knob | Scale / resize one side / rotate, snapping to 45° |
 | Two fingers on the selection | Move, scale and rotate it |
@@ -51,6 +56,13 @@ Everything is free and on the device: no account, no uploads, no subscription, n
   decodes each photo for its size on screen in power-of-two steps, showing the nearest size it has
   until the right one lands. A GPU only keeps a screenful or two of textures, so anything larger
   gets re-uploaded on every frame. Export skips everything outside the panel it is drawing.
+- **Clips are stills until export.** A video frame keeps its first frame as an ordinary photo, so
+  the editor, previews and thumbnails draw it like any other. Export decodes each clip straight
+  through with `MediaCodec`, converts only the frames it shows, at the size they show, and feeds
+  the rendered panel to an H.264 encoder through EGL, which stamps every frame with its exact
+  time. Portrait phone clips are turned upright from their rotation tag.
+- **Emoji and the extra typefaces come from the phone.** Nothing extra ships in the APK; the extra
+  faces are Android's standard font families, so a maker's own fonts may change them a little.
 - **The document is immutable.** A history entry is the previous `Project`; a gesture updates it
   live and pushes one entry when the finger lifts.
 - **Projects own their photos.** Each is a folder of `project.json`, `thumb.jpg` and `photos/`.
@@ -72,7 +84,7 @@ Everything is free and on the device: no account, no uploads, no subscription, n
 ```sh
 ./gradlew :app:assembleDebug
 ./gradlew :app:testDebugUnitTest           # model, snapping, every template on every ratio
-./gradlew :app:connectedDebugAndroidTest   # real multi-touch on the canvas; uninstalls the app after
+./gradlew :app:connectedDebugAndroidTest   # real multi-touch, photo pipeline, video round trips; uninstalls the app after
 ```
 
 Release builds read signing from `keystore.properties` or the `POLYGEN_*` environment variables,
@@ -97,7 +109,10 @@ on a real phone hasn't been measured.
 
 ## Not in this version
 
-- **Video.** Frames take still images only.
+- **Sound.** Video panels are silent; Instagram adds music at posting time anyway.
+- **Playback in the editor.** Clips show their first frame while editing and in the preview, with
+  a play mark; the motion appears in the exported MP4. There is no trimming yet: a panel runs as
+  long as its longest clip, up to a minute, and shorter clips loop.
 - **Direct posting.** Instagram offers no public way for an app to publish straight to a personal
   account, so the button hands the panels to Instagram's own share screen, in order.
 

@@ -48,7 +48,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import it.triplette.polygenscroll.data.PreviewPhotos
 import it.triplette.polygenscroll.model.Item
+import it.triplette.polygenscroll.render.Stickers
 import it.triplette.polygenscroll.model.Project
 import it.triplette.polygenscroll.model.isOverlay
 import it.triplette.polygenscroll.ui.AppState
@@ -116,11 +118,12 @@ fun EditorScreen(app: AppState, initial: Project) {
 
     val pickMany = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(40)) { handlePicked(it) }
     val pickOne = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { handlePicked(listOf(it)) } }
-    val imageOnly = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+    // Frames take clips as well as photos; a clip shows its first frame until export.
+    val photosOrClips = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
 
     fun pickFor(frame: Item.Photo) {
         pendingPick = PICK_FRAME + frame.id
-        pickOne.launch(imageOnly)
+        pickOne.launch(photosOrClips)
     }
 
     BackHandler(enabled = state.sheet != null || state.selectedId != null || state.cropping) {
@@ -206,14 +209,14 @@ fun EditorScreen(app: AppState, initial: Project) {
                     )
                     PillButton("Fill with photos", {
                         pendingPick = PICK_FILL
-                        pickMany.launch(imageOnly)
+                        pickMany.launch(photosOrClips)
                     }, primary = true)
                 }
                 Hairline()
             }
 
             state.sheet?.let { sheet ->
-                Box(Modifier.fillMaxWidth().padding(14.dp)) { SheetContent(sheet, state) }
+                Box(Modifier.fillMaxWidth().padding(14.dp)) { SheetContent(sheet, state, photos) }
                 Hairline()
             }
 
@@ -228,7 +231,7 @@ fun EditorScreen(app: AppState, initial: Project) {
                     state,
                     onAddPhotos = {
                         pendingPick = PICK_ADD
-                        pickMany.launch(imageOnly)
+                        pickMany.launch(photosOrClips)
                     },
                 )
             }
@@ -277,12 +280,12 @@ private fun ViewReadout(state: EditorState, modifier: Modifier) {
 }
 
 @Composable
-private fun SheetContent(sheet: EditorSheet, state: EditorState) {
+private fun SheetContent(sheet: EditorSheet, state: EditorState, photos: PreviewPhotos) {
     val selected = state.selected
     when (sheet) {
         EditorSheet.STICKERS -> StickerSheet(state)
         EditorSheet.GROUND -> GroundSheet(state)
-        EditorSheet.PANELS -> PanelsSheet(state)
+        EditorSheet.PANELS -> PanelsSheet(state, photos)
         EditorSheet.LAYERS -> LayersSheet(state)
         EditorSheet.FONT -> FontSheet(state)
         EditorSheet.COLOR -> ItemColorSheet(state)
@@ -356,7 +359,7 @@ private fun SelectionBar(state: EditorState, item: Item, onReplace: () -> Unit) 
                     SheetChip(state, "Spacing", EditorSheet.SPACING)
                     ToolChip("Label", { state.toggleLabel() }, active = item.background != null)
                 }
-                is Item.Sticker -> SheetChip(state, "Colour", EditorSheet.COLOR)
+                is Item.Sticker -> if (Stickers.get(item.sticker)?.tintable != false) SheetChip(state, "Colour", EditorSheet.COLOR)
             }
             SheetChip(state, "Opacity", EditorSheet.OPACITY)
             val overlay = item is Item.Sticker && isOverlay(item.sticker)

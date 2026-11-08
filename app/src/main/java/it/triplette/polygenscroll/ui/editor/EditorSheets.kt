@@ -41,16 +41,19 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import it.triplette.polygenscroll.data.PreviewPhotos
+import it.triplette.polygenscroll.model.Bounds
 import it.triplette.polygenscroll.model.Ground
 import it.triplette.polygenscroll.model.Item
 import it.triplette.polygenscroll.model.MAX_PANELS
+import it.triplette.polygenscroll.model.PANEL_W
 import it.triplette.polygenscroll.model.Ratio
 import it.triplette.polygenscroll.model.TextFont
 import it.triplette.polygenscroll.model.isOverlay
+import it.triplette.polygenscroll.render.Fonts
+import it.triplette.polygenscroll.render.RenderMode
 import it.triplette.polygenscroll.render.SceneRenderer
 import it.triplette.polygenscroll.render.StickerDef
 import it.triplette.polygenscroll.render.Stickers
@@ -62,10 +65,10 @@ import it.triplette.polygenscroll.ui.components.Kicker
 import it.triplette.polygenscroll.ui.components.PgSlider
 import it.triplette.polygenscroll.ui.components.Segmented
 import it.triplette.polygenscroll.ui.components.Stepper
+import it.triplette.polygenscroll.ui.components.ToolChip
 import it.triplette.polygenscroll.ui.components.monoStyle
 import it.triplette.polygenscroll.ui.components.sansStyle
 import it.triplette.polygenscroll.ui.theme.Pg
-import it.triplette.polygenscroll.ui.theme.PgFonts
 import it.triplette.polygenscroll.ui.theme.PgShapes
 
 val SWATCHES: List<Int> = listOf(
@@ -157,12 +160,12 @@ fun SliderRow(
 
 @Composable
 fun StickerSheet(state: EditorState) {
-    var group by rememberSaveable { mutableStateOf(Stickers.groups.first()) }
+    var group by rememberSaveable { mutableStateOf(Stickers.allGroups.first()) }
     val renderer = remember { SceneRenderer() }
     val c = Pg.colors
     Column {
         Row(Modifier.horizontalScroll(rememberScrollState())) {
-            Segmented(Stickers.groups.map { it to it }, group, { group = it })
+            Segmented(Stickers.allGroups.map { it to it }, group, { group = it })
         }
         Spacer(Modifier.height(10.dp))
         LazyVerticalGrid(
@@ -171,7 +174,7 @@ fun StickerSheet(state: EditorState) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(Stickers.all.filter { it.group == group }, key = { it.id }) { def ->
+            items(Stickers.inGroup(group), key = { it.id }) { def ->
                 StickerTile(def, renderer, c.text) { state.addSticker(def) }
             }
         }
@@ -259,9 +262,11 @@ fun GroundSheet(state: EditorState) {
 }
 
 @Composable
-fun PanelsSheet(state: EditorState) {
+fun PanelsSheet(state: EditorState, photos: PreviewPhotos) {
     val p = state.project
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val current = state.currentPanel
+    val full = p.panels >= MAX_PANELS
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Kicker("Panels")
@@ -270,11 +275,66 @@ fun PanelsSheet(state: EditorState) {
             }
             Stepper(p.panels, 1..MAX_PANELS, state::setPanels)
         }
+        PanelStrip(state, photos, current)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            BasicText(
+                "%02d".format(current + 1),
+                Modifier.padding(start = 4.dp, end = 8.dp),
+                style = monoStyle(Pg.colors.accent, 13.sp, bold = true),
+            )
+            ToolChip("← Move", { state.movePanel(current, current - 1) }, enabled = current > 0)
+            ToolChip("Move →", { state.movePanel(current, current + 1) }, enabled = current < p.panels - 1)
+            ToolChip("Add before", { state.insertPanel(current) }, enabled = !full)
+            ToolChip("Add after", { state.insertPanel(current + 1) }, enabled = !full)
+            ToolChip("Duplicate", { state.duplicatePanel(current) }, enabled = !full)
+            ToolChip("Delete", { state.deletePanel(current) }, danger = true, enabled = p.panels > 1)
+        }
         Hairline()
         Column {
             Kicker("Ratio")
             Spacer(Modifier.height(8.dp))
             Segmented(Ratio.entries.map { it to it.label }, p.ratio, state::setRatio)
+        }
+    }
+}
+
+/** Every panel in miniature; tapping one brings it to the middle of the view. */
+@Composable
+private fun PanelStrip(state: EditorState, photos: PreviewPhotos, current: Int) {
+    val c = Pg.colors
+    val p = state.project
+    val renderer = remember { SceneRenderer() }
+    val scroll = rememberScrollState()
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(scroll),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for (i in 0 until p.panels) {
+            val on = i == current
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Canvas(
+                    Modifier
+                        .height(58.dp)
+                        .aspectRatio(PANEL_W / p.height)
+                        .clip(PgShapes.Small)
+                        .border(if (on) 2.dp else 1.dp, if (on) c.accent else c.line, PgShapes.Small)
+                        .clickable(role = Role.Tab) { state.view.showPanel(i, p) },
+                ) {
+                    photos.version
+                    val scale = size.width / PANEL_W
+                    drawContext.canvas.nativeCanvas.apply {
+                        save()
+                        scale(scale, scale)
+                        translate(-i * PANEL_W, 0f)
+                        clipRect(i * PANEL_W, 0f, (i + 1) * PANEL_W, p.height)
+                        val panel = Bounds(i * PANEL_W, 0f, (i + 1) * PANEL_W, p.height)
+                        renderer.draw(this, p, photos, RenderMode.EXPORT, outputScale = scale, visible = panel)
+                        restore()
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                BasicText("%02d".format(i + 1), style = monoStyle(if (on) c.accent else c.textMute, 9.sp, bold = on))
+            }
         }
     }
 }
@@ -356,18 +416,9 @@ fun FontSheet(state: EditorState) {
     }
 }
 
-private fun previewStyle(font: TextFont, color: Color): TextStyle {
-    val (family, weight, style) = when (font) {
-        TextFont.GROTESK -> Triple(PgFonts.Sans, FontWeight.Medium, FontStyle.Normal)
-        TextFont.GROTESK_BOLD -> Triple(PgFonts.Sans, FontWeight.Bold, FontStyle.Normal)
-        TextFont.MONO -> Triple(PgFonts.Mono, FontWeight.Normal, FontStyle.Normal)
-        TextFont.MONO_BOLD -> Triple(PgFonts.Mono, FontWeight.Bold, FontStyle.Normal)
-        TextFont.DOTO -> Triple(PgFonts.Display, FontWeight.Black, FontStyle.Normal)
-        TextFont.SERIF -> Triple(FontFamily.Serif, FontWeight.Normal, FontStyle.Normal)
-        TextFont.SERIF_ITALIC -> Triple(FontFamily.Serif, FontWeight.Normal, FontStyle.Italic)
-    }
-    return TextStyle(fontFamily = family, fontWeight = weight, fontStyle = style, fontSize = 24.sp, color = color)
-}
+/** The very typeface the canvas draws with, so the tile can't disagree with the result. */
+private fun previewStyle(font: TextFont, color: Color): TextStyle =
+    TextStyle(fontFamily = FontFamily(Fonts.get(font)), fontSize = 24.sp, color = color)
 
 @Composable
 fun ItemColorSheet(state: EditorState) {

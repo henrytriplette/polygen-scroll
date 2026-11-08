@@ -110,6 +110,10 @@ class SceneRenderer {
         paint.shader = null
     }
 
+    /** One item on its own, outside any project: the photo carried under a finger. */
+    fun drawItem(canvas: Canvas, item: Item, photos: PhotoSource, mode: RenderMode, outputScale: Float) =
+        drawItem(canvas, LOOSE, item, photos, mode, outputScale)
+
     private fun drawItem(canvas: Canvas, project: Project, item: Item, photos: PhotoSource, mode: RenderMode, outputScale: Float) {
         val b = item.box
         canvas.save()
@@ -182,6 +186,26 @@ class SceneRenderer {
         paint.alpha = alpha
         canvas.drawRoundRect(rect, irx, iry, paint)
         paint.shader = null
+        if (item.video != null && mode != RenderMode.EXPORT) drawVideoBadge(canvas, outputScale)
+    }
+
+    /** A play mark in the frame's corner, about the same size on screen at any zoom. */
+    private fun drawVideoBadge(canvas: Canvas, outputScale: Float) {
+        val s = min(VIDEO_BADGE_PX / outputScale.coerceAtLeast(0.01f), min(rect.width(), rect.height()) * 0.3f)
+        val l = rect.left + s * 0.4f
+        val t = rect.top + s * 0.4f
+        paint.reset()
+        paint.isAntiAlias = true
+        paint.color = 0x99000000.toInt()
+        canvas.drawCircle(l + s / 2, t + s / 2, s / 2, paint)
+        paint.color = 0xFFFFFFFF.toInt()
+        val path = android.graphics.Path().apply {
+            moveTo(l + s * 0.4f, t + s * 0.28f)
+            lineTo(l + s * 0.74f, t + s * 0.5f)
+            lineTo(l + s * 0.4f, t + s * 0.72f)
+            close()
+        }
+        canvas.drawPath(path, paint)
     }
 
     private fun drawEmptyFrame(canvas: Canvas, project: Project, item: Item.Photo, mode: RenderMode, rx: Float, ry: Float) {
@@ -292,6 +316,9 @@ class SceneRenderer {
         const val SHADOW_BLUR = 0.04f
         const val SHADOW_DROP = 0.018f
         const val SHADOW_REACH = SHADOW_BLUR + SHADOW_DROP
+
+        val LOOSE = Project("", "")
+        const val VIDEO_BADGE_PX = 64f
 
         val SAMPLE_TONES = intArrayOf(
             0xFF6E6E6E.toInt(), 0xFF8F8A84.toInt(), 0xFF4E5358.toInt(), 0xFFB3AEA6.toInt(),

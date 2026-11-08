@@ -242,6 +242,53 @@ class EditorGesturesTest {
         assertTrue(cropped.zoom > 1.5f)
     }
 
+    /** Press, hold past the long-press timeout, then drag and let go. */
+    private fun holdAndDrag(from: Offset, to: Offset) = touch {
+        down(from)
+        advanceEventTime(700)
+        val steps = 12
+        for (i in 1..steps) moveTo(from + (to - from) * (i / steps.toFloat()))
+        up()
+    }
+
+    @Test
+    fun holdingAPhotoAndDroppingItOnAFrameMovesItThere() {
+        state.view.fitAll(state.project)
+        rule.waitForIdle()
+        holdAndDrag(screen(540f, 675f), screen(1620f, 675f))
+        assertEquals("missing.jpg", (item("slot") as Item.Photo).file)
+        assertNull((item("photo") as Item.Photo).file)
+        assertEquals("frames stay where they are", photo.box, item("photo").box)
+        assertEquals(slot.box, item("slot").box)
+        assertEquals("slot", state.selectedId)
+        assertNull(state.swapFrom)
+
+        state.undo()
+        assertEquals("missing.jpg", (item("photo") as Item.Photo).file)
+        assertNull((item("slot") as Item.Photo).file)
+    }
+
+    @Test
+    fun droppingAPhotoOnNothingPutsItBack() {
+        state.view.fitAll(state.project)
+        rule.waitForIdle()
+        holdAndDrag(screen(540f, 675f), screen(540f, 1300f))
+        assertEquals(photo, item("photo"))
+        assertEquals(slot, item("slot"))
+        assertTrue(!state.canUndo)
+    }
+
+    @Test
+    fun aQuickDragOnTheSelectedPhotoStillMovesIt() {
+        state.selectedId = "photo"
+        rule.waitForIdle()
+        val start = screen(540f, 675f)
+        drag(start, start + Offset(0f, 130f))
+        assertNull(state.swapFrom)
+        assertTrue(item("photo").box.cy > photo.box.cy)
+        assertEquals("missing.jpg", (item("photo") as Item.Photo).file)
+    }
+
     @Test
     fun lockedItemsCannotBeGrabbedOrSelectedByTapping() {
         state.commit(state.project.replace(photo.with(locked = true)))

@@ -606,5 +606,11 @@ object Stickers {
 
     private val byId = all.associateBy { it.id }
 
-    fun get(id: String): StickerDef? = byId[id]
+    /** Drawn stickers first, then the emoji sets. */
+    val allGroups: List<String> = groups + Emoji.groups
+
+    fun inGroup(group: String): List<StickerDef> =
+        if (group in groups) all.filter { it.group == group } else Emoji.all.filter { it.group == group }
+
+    fun get(id: String): StickerDef? = byId[id] ?: Emoji.get(id)
 }

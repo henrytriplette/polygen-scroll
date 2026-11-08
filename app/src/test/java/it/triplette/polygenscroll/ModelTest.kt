@@ -38,6 +38,7 @@ class ModelTest {
                     borderColor = 0xFFABCDEF.toInt(), shadow = true, opacity = 0.5f, locked = true, hidden = true,
                 ),
                 Item.Photo("empty", Box(1f, 2f, 3f, 4f)),
+                Item.Photo("clip", Box(1f, 2f, 3f, 4f), file = "c.jpg", pw = 1080, ph = 1920, video = "c.mp4", videoMs = 15_500),
                 Item.Text(
                     "b", Box(1f, 2f, 3f, 4f), "Hello\nthere", TextFont.DOTO, 72f, 0xFF00FF00.toInt(),
                     TextAlign.END, 0.1f, 0xFF000000.toInt(),

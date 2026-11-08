@@ -24,7 +24,10 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
@@ -60,6 +63,7 @@ fun EditorCanvas(
     val density = LocalDensity.current
     val tapEmpty by rememberUpdatedState(onTapEmptyFrame)
     val editText by rememberUpdatedState(onEditText)
+    val haptics = LocalHapticFeedback.current
     val indexPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Fonts.get(TextFont.MONO_BOLD)
@@ -77,6 +81,7 @@ fun EditorCanvas(
                     state,
                     onTapEmpty = { tapEmpty(it) },
                     onEditText = { editText(it) },
+                    onCarry = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
                 )
             },
     ) {
@@ -125,8 +130,53 @@ fun EditorCanvas(
             drawLine(c.accent, Offset(0f, sy), Offset(size.width, sy), 1.5.dp.toPx())
         }
 
-        state.selected?.let { drawSelection(it, state, c.accent, c.bg) }
+        val carried = state.swapFrom?.let { state.project.item(it) as? Item.Photo }
+        if (carried != null) {
+            drawCarry(carried, state, photos, renderer, c.accent)
+        } else {
+            state.selected?.let { drawSelection(it, state, c.accent, c.bg) }
+        }
     }
+}
+
+/** The frame a carried photo came from, the frame it would land in, and the photo itself under the finger. */
+private fun DrawScope.drawCarry(photo: Item.Photo, state: EditorState, photos: PreviewPhotos, renderer: SceneRenderer, accent: Color) {
+    val v = state.view
+    val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()))
+    fun outline(item: Item, fill: Boolean, dashed: Boolean) {
+        val b = item.box
+        val centre = v.toScreen(b.cx, b.cy)
+        val w = b.w * v.scale
+        val h = b.h * v.scale
+        withTransform({
+            translate(centre.x, centre.y)
+            rotate(b.rot, Offset.Zero)
+        }) {
+            val size = androidx.compose.ui.geometry.Size(w, h)
+            if (fill) drawRect(accent.copy(alpha = 0.28f), Offset(-w / 2, -h / 2), size)
+            drawRect(accent, Offset(-w / 2, -h / 2), size, style = Stroke(2.dp.toPx(), pathEffect = if (dashed) dash else null))
+        }
+    }
+    outline(photo, fill = false, dashed = true)
+    state.swapTo?.let { id -> state.project.item(id)?.let { outline(it, fill = true, dashed = false) } }
+
+    // The photo itself rides under the finger at a fixed size, lifted above the finger so it stays visible.
+    val longest = 96.dp.toPx()
+    val aspect = photo.box.w / photo.box.h
+    val gw = if (aspect >= 1f) longest else longest * aspect
+    val gh = if (aspect >= 1f) longest / aspect else longest
+    val at = state.swapAt - Offset(0f, gh / 2 + 24.dp.toPx())
+    val ghost = photo.copy(
+        box = photo.box.copy(cx = gw / 2, cy = gh / 2, w = gw, h = gh, rot = 0f),
+        border = 0f, chin = 0f, shadow = false, radius = 6.dp.toPx(), opacity = 0.9f,
+    )
+    drawContext.canvas.nativeCanvas.apply {
+        save()
+        translate(at.x - gw / 2, at.y - gh / 2)
+        renderer.drawItem(this, ghost, photos, RenderMode.EDIT, outputScale = 1f)
+        restore()
+    }
+    drawRect(accent, at - Offset(gw / 2, gh / 2), androidx.compose.ui.geometry.Size(gw, gh), style = Stroke(1.5.dp.toPx()))
 }
 
 private fun DrawScope.drawSelection(item: Item, state: EditorState, accent: Color, knob: Color) {
@@ -188,6 +238,7 @@ private suspend fun PointerInputScope.editorGestures(
     state: EditorState,
     onTapEmpty: (Item.Photo) -> Unit,
     onEditText: (Item.Text) -> Unit,
+    onCarry: () -> Unit,
 ) {
     var lastTapAt = 0L
     var lastTapId: String? = null
@@ -218,7 +269,48 @@ private suspend fun PointerInputScope.editorGestures(
         var rawCx = selected?.box?.cx ?: 0f
         var rawCy = selected?.box?.cy ?: 0f
 
-        do {
+        // Holding still on a photo picks it up, to drop onto another frame.
+        val carry = if (touch == Touch.PAN || touch == Touch.MOVE) {
+            (state.hit(startCanvas.x, startCanvas.y, 0f) as? Item.Photo)?.takeIf { it.file != null }
+        } else null
+        var hold = HOLD_MOVED
+        if (carry != null) {
+            hold = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                var outcome = HOLD_MOVED
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val pressed = event.changes.filter { it.pressed }
+                    if (pressed.isEmpty()) {
+                        outcome = HOLD_UP
+                        break
+                    }
+                    if (pressed.size > 1) break
+                    if ((pressed[0].position - down.position).getDistance() > slop) {
+                        // Catch up on the movement the wait held back.
+                        val delta = pressed[0].position - down.position
+                        total = delta
+                        moved = true
+                        when (touch) {
+                            Touch.PAN -> view.pan(delta.x, delta.y, state.project)
+                            else -> {
+                                rawCx += delta.x / view.scale
+                                rawCy += delta.y / view.scale
+                                state.moveSelected(rawCx, rawCy, snapPx / view.scale)
+                            }
+                        }
+                        pressed[0].consume()
+                        break
+                    }
+                }
+                outcome
+            } ?: HOLD_CARRY
+        }
+        if (hold == HOLD_CARRY && carry != null) {
+            carryPhoto(state, carry, down.position, onCarry)
+            return@awaitEachGesture
+        }
+
+        if (hold != HOLD_UP) do {
             val event = awaitPointerEvent()
             val pressed = event.changes.filter { it.pressed }
             if (pressed.size >= 2) {
@@ -289,6 +381,49 @@ private suspend fun PointerInputScope.editorGestures(
 }
 
 private const val DOUBLE_TAP_MS = 320L
+
+private const val HOLD_UP = 0
+private const val HOLD_MOVED = 1
+private const val HOLD_CARRY = 2
+
+/** Within this of the left or right edge, a carried photo scrolls the canvas along. */
+private val CARRY_EDGE = 44.dp
+private val CARRY_SPEED = 14.dp
+
+/**
+ * Carries a photo under the finger until it lifts. Dropping it on another frame swaps the two;
+ * anywhere else puts it back. Holding near an edge scrolls, so any panel can be reached.
+ */
+private suspend fun AwaitPointerEventScope.carryPhoto(
+    state: EditorState,
+    photo: Item.Photo,
+    start: Offset,
+    onCarry: () -> Unit,
+) {
+    val edge = CARRY_EDGE.toPx()
+    val speed = CARRY_SPEED.toPx()
+    var at = start
+    state.beginSwap(photo.id, start)
+    onCarry()
+    while (true) {
+        // A short timeout keeps the edge scroll going while the finger rests there.
+        val event = withTimeoutOrNull(16) { awaitPointerEvent() }
+        if (event != null) {
+            val finger = event.changes.firstOrNull { it.pressed } ?: break
+            at = finger.position
+            event.changes.forEach { it.consume() }
+        }
+        val width = size.width
+        val push = when {
+            at.x < edge -> speed * (1f - at.x / edge)
+            at.x > width - edge -> -speed * (1f - (width - at.x) / edge)
+            else -> 0f
+        }
+        if (push != 0f) state.view.pan(push, 0f, state.project)
+        state.hoverSwap(at)
+    }
+    state.endSwap()
+}
 
 /** The closest handle within reach, so neighbours on a small item can't shadow each other. */
 private fun handleAt(item: Item, screen: Offset, view: Viewport, reach: Float, knobGap: Float, edgeMin: Float): Handle? {

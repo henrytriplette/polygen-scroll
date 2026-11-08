@@ -19,9 +19,14 @@ import it.triplette.polygenscroll.model.Ratio
 import it.triplette.polygenscroll.model.TextAlign
 import it.triplette.polygenscroll.model.TextFont
 import it.triplette.polygenscroll.model.cropped
+import it.triplette.polygenscroll.model.deletePanel
+import it.triplette.polygenscroll.model.duplicatePanel
 import it.triplette.polygenscroll.model.fitIntoPanel
+import it.triplette.polygenscroll.model.insertPanel
 import it.triplette.polygenscroll.model.isOverlay
 import it.triplette.polygenscroll.model.luminance
+import it.triplette.polygenscroll.model.movePanel
+import it.triplette.polygenscroll.model.panelOf
 import it.triplette.polygenscroll.model.snapAngle
 import it.triplette.polygenscroll.model.snapBox
 import it.triplette.polygenscroll.render.SceneRenderer
@@ -339,7 +344,7 @@ class EditorState(
             val panel = (start + i) % project.panels
             Item.Photo(
                 newId(), Box((panel + 0.5f) * PANEL_W, project.height / 2, w, h),
-                file = photo.file, pw = photo.w, ph = photo.h,
+                file = photo.file, pw = photo.w, ph = photo.h, video = photo.video, videoMs = photo.videoMs,
             )
         }
         commit(project.copy(items = project.items + added))
@@ -363,7 +368,7 @@ class EditorState(
         photos.forEach { photo ->
             val frame = empty.removeFirstOrNull()
             if (frame == null) extras += photo
-            else next = next.replace(frame.copy(file = photo.file, pw = photo.w, ph = photo.h, zoom = 1f, panX = 0f, panY = 0f))
+            else next = next.replace(frame.filledWith(photo))
         }
         commit(next)
         if (extras.isNotEmpty()) addPhotos(extras)
@@ -371,8 +376,13 @@ class EditorState(
 
     fun setPhoto(frameId: String, photo: Imported) {
         val frame = project.item(frameId) as? Item.Photo ?: return
-        commit(project.replace(frame.copy(file = photo.file, pw = photo.w, ph = photo.h, zoom = 1f, panX = 0f, panY = 0f)))
+        commit(project.replace(frame.filledWith(photo)))
     }
+
+    private fun Item.Photo.filledWith(photo: Imported) = copy(
+        file = photo.file, pw = photo.w, ph = photo.h, video = photo.video, videoMs = photo.videoMs,
+        zoom = 1f, panX = 0f, panY = 0f,
+    )
 
     fun addText(text: String) {
         val panel = view.currentPanel(project)
@@ -480,6 +490,83 @@ class EditorState(
     fun setPanels(panels: Int) {
         commit(project.withPanels(panels.coerceIn(1, MAX_PANELS)))
         view.clamp(project)
+    }
+
+    // --- panels -------------------------------------------------------------------------------
+
+    /** The panel the panel tools act on: whichever is centred in the view. */
+    val currentPanel: Int get() = view.currentPanel(project)
+
+    fun insertPanel(at: Int) {
+        if (project.panels >= MAX_PANELS) return
+        commit(project.insertPanel(at))
+        view.showPanel(at.coerceIn(0, project.panels - 1), project)
+    }
+
+    fun duplicatePanel(index: Int) {
+        if (project.panels >= MAX_PANELS) return
+        commit(project.duplicatePanel(index, ::newId))
+        view.showPanel(index + 1, project)
+    }
+
+    fun deletePanel(index: Int) {
+        if (project.panels <= 1) return
+        if (selected?.let { project.panelOf(it) == index } == true) selectedId = null
+        commit(project.deletePanel(index))
+        view.showPanel(index.coerceAtMost(project.panels - 1), project)
+    }
+
+    fun movePanel(from: Int, to: Int) {
+        if (to !in 0 until project.panels) return
+        commit(project.movePanel(from, to))
+        view.showPanel(to, project)
+    }
+
+    // --- swapping photos -----------------------------------------------------------------------
+
+    /** The photo being carried to another frame by a long press, and where the finger is. */
+    var swapFrom by mutableStateOf<String?>(null)
+        private set
+    var swapTo by mutableStateOf<String?>(null)
+        private set
+    var swapAt by mutableStateOf(Offset.Zero)
+        private set
+
+    /** The topmost frame at a point, photo or empty, whatever lies above it. */
+    fun frameAt(x: Float, y: Float, except: String? = null): Item.Photo? =
+        project.items.lastOrNull { it is Item.Photo && !it.hidden && it.id != except && it.box.contains(x, y, 0f) } as? Item.Photo
+
+    fun beginSwap(id: String, screen: Offset) {
+        swapFrom = id
+        swapTo = null
+        swapAt = screen
+        cropping = false
+    }
+
+    fun hoverSwap(screen: Offset) {
+        val from = swapFrom ?: return
+        swapAt = screen
+        val p = view.toCanvas(screen)
+        swapTo = frameAt(p.x, p.y, except = from)?.id
+    }
+
+    fun endSwap() {
+        val from = swapFrom
+        val to = swapTo
+        swapFrom = null
+        swapTo = null
+        if (from != null && to != null) swapPhotos(from, to)
+    }
+
+    /** Frames stay where they are and trade contents; dropping on an empty frame moves the photo. */
+    fun swapPhotos(fromId: String, toId: String) {
+        val a = project.item(fromId) as? Item.Photo ?: return
+        val b = project.item(toId) as? Item.Photo ?: return
+        if (a.id == b.id) return
+        val nextA = a.copy(file = b.file, pw = b.pw, ph = b.ph, video = b.video, videoMs = b.videoMs, zoom = 1f, panX = 0f, panY = 0f)
+        val nextB = b.copy(file = a.file, pw = a.pw, ph = a.ph, video = a.video, videoMs = a.videoMs, zoom = 1f, panX = 0f, panY = 0f)
+        commit(project.replace(nextA).replace(nextB))
+        selectedId = b.id
     }
 
     fun setRatio(ratio: Ratio) {

@@ -57,6 +57,10 @@ object ProjectJson {
                 item.file?.let { put("file", it) }
                 put("pw", item.pw)
                 put("ph", item.ph)
+                item.video?.let {
+                    put("video", it)
+                    put("videoMs", item.videoMs)
+                }
                 put("zoom", item.zoom.toDouble())
                 put("panX", item.panX.toDouble())
                 put("panY", item.panY.toDouble())
@@ -96,6 +100,8 @@ object ProjectJson {
                 file = if (o.has("file")) o.getString("file") else null,
                 pw = o.optInt("pw"),
                 ph = o.optInt("ph"),
+                video = if (o.has("video")) o.getString("video") else null,
+                videoMs = o.optInt("videoMs"),
                 zoom = o.optDouble("zoom", 1.0).toFloat(),
                 panX = o.float("panX"),
                 panY = o.float("panY"),

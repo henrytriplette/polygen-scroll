@@ -47,6 +47,7 @@ import it.triplette.polygenscroll.data.ExportFormat
 import it.triplette.polygenscroll.data.PreviewPhotos
 import it.triplette.polygenscroll.export.Exporter
 import it.triplette.polygenscroll.export.ExportOptions
+import it.triplette.polygenscroll.export.clipsIn
 import it.triplette.polygenscroll.model.Bounds
 import it.triplette.polygenscroll.model.PANEL_W
 import it.triplette.polygenscroll.model.Project
@@ -147,7 +148,7 @@ fun PreviewLayer(project: Project, photos: PreviewPhotos, onBack: () -> Unit, on
 
 private sealed interface ExportStatus {
     data object Idle : ExportStatus
-    data class Working(val panel: Int) : ExportStatus
+    data class Working(val panel: Int, val clip: Float? = null) : ExportStatus
     data class Saved(val count: Int, val folder: String) : ExportStatus
     data class Failed(val message: String) : ExportStatus
 }
@@ -178,7 +179,7 @@ fun ExportLayer(app: AppState, project: Project, onBack: () -> Unit) {
         scope.launch {
             status = ExportStatus.Working(1)
             try {
-                val saved = app.exporter.saveToGallery(project, options) { status = ExportStatus.Working(it) }
+                val saved = app.exporter.saveToGallery(project, options) { status = ExportStatus.Working(it.panel, it.clip) }
                 status = ExportStatus.Saved(saved.size, "Pictures/Polygen Scroll")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -193,14 +194,14 @@ fun ExportLayer(app: AppState, project: Project, onBack: () -> Unit) {
         scope.launch {
             status = ExportStatus.Working(1)
             try {
-                val uris = app.exporter.renderForSharing(project, options) { status = ExportStatus.Working(it) }
-                val intent = app.exporter.shareIntent(uris, options, target)
+                val shared = app.exporter.renderForSharing(project, options) { status = ExportStatus.Working(it.panel, it.clip) }
+                val intent = app.exporter.shareIntent(shared, target)
                 status = ExportStatus.Idle
                 try {
                     if (target != null) context.startActivity(intent)
                     else context.startActivity(Intent.createChooser(intent, project.name))
                 } catch (_: ActivityNotFoundException) {
-                    context.startActivity(Intent.createChooser(app.exporter.shareIntent(uris, options), project.name))
+                    context.startActivity(Intent.createChooser(app.exporter.shareIntent(shared), project.name))
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -238,6 +239,16 @@ fun ExportLayer(app: AppState, project: Project, onBack: () -> Unit) {
                 SettingRow("Panel width", "%d × %.0f px each".format(width, project.height * width / PANEL_W)) {
                     Segmented(listOf(1080 to "1080", 1440 to "1440"), width, { width = it })
                 }
+                val clipPanels = remember(project) {
+                    (0 until project.panels).count { clipsIn(project, Bounds(it * PANEL_W, 0f, (it + 1) * PANEL_W, project.height)).isNotEmpty() }
+                }
+                if (clipPanels > 0) {
+                    Spacer(Modifier.height(12.dp))
+                    Caption(
+                        (if (clipPanels == 1) "1 panel has video and" else "$clipPanels panels have video and") +
+                            " will save as MP4: 1080 wide, silent, as long as its longest clip up to a minute. Shorter clips loop.",
+                    )
+                }
                 val empties = project.emptyFrames.size
                 if (empties > 0) {
                     Spacer(Modifier.height(12.dp))
@@ -251,9 +262,13 @@ fun ExportLayer(app: AppState, project: Project, onBack: () -> Unit) {
 
                 when (val s = status) {
                     is ExportStatus.Working -> {
-                        Kicker("Rendering panel")
+                        Kicker(if (s.clip != null) "Encoding video panel" else "Rendering panel")
                         Spacer(Modifier.height(4.dp))
                         BasicText("%02d/%02d".format(s.panel, project.panels), style = displayStyle(c.text, 44.sp))
+                        s.clip?.let {
+                            Spacer(Modifier.height(4.dp))
+                            Caption("%d%% of this panel's video".format((it * 100).toInt()))
+                        }
                     }
                     is ExportStatus.Saved -> {
                         Kicker("Saved", color = c.accent)

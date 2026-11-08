@@ -27,6 +27,17 @@ enum class TextFont(val label: String) {
     DOTO("Doto"),
     SERIF("Serif"),
     SERIF_ITALIC("Serif Italic"),
+    // The rest are the phone's own typefaces, so they cost nothing to ship.
+    SERIF_BOLD("Serif Bold"),
+    THIN("Thin"),
+    LIGHT("Light"),
+    BLACK("Black"),
+    CONDENSED("Condensed"),
+    CONDENSED_BOLD("Condensed Bold"),
+    SMALL_CAPS("Small Caps"),
+    TYPEWRITER("Typewriter"),
+    SCRIPT("Script"),
+    CASUAL("Casual"),
 }
 
 enum class TextAlign { START, CENTER, END }
@@ -41,13 +52,19 @@ sealed class Item {
     abstract val locked: Boolean
     abstract val hidden: Boolean
 
-    /** A frame. `file == null` is an empty slot waiting for a photo. */
+    /**
+     * A frame. `file == null` is an empty slot waiting for a photo. A video frame keeps its clip
+     * in `video` and a still of its first frame in `file`, so everything that draws stills works
+     * on it unchanged and only video export reads the clip.
+     */
     data class Photo(
         override val id: String,
         override val box: Box,
         val file: String? = null,
         val pw: Int = 0,
         val ph: Int = 0,
+        val video: String? = null,
+        val videoMs: Int = 0,
         /** On top of the cover fit; 1 fills the frame exactly. */
         val zoom: Float = 1f,
         /** -1..1 across the part of the photo the frame crops away. */
@@ -132,8 +149,11 @@ data class Project(
     val emptyFrames: List<Item.Photo>
         get() = items.filterIsInstance<Item.Photo>().filter { it.file == null && !it.hidden }
 
+    /** Every file in the project's photo folder that is still in use, clips included. */
     val photoFiles: Set<String>
-        get() = items.filterIsInstance<Item.Photo>().mapNotNull { it.file }.toSet()
+        get() = items.filterIsInstance<Item.Photo>().flatMap { listOfNotNull(it.file, it.video) }.toSet()
+
+    val hasVideo: Boolean get() = items.any { it is Item.Photo && it.video != null && !it.hidden }
 
     /**
      * Changes the shape of the canvas. Frames stretch with the height because their crop

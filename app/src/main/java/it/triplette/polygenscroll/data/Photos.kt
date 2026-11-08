@@ -23,7 +23,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-data class Imported(val file: String, val w: Int, val h: Int)
+/** A photo, or a clip: then `file` is its first frame and `video` the clip itself. */
+data class Imported(val file: String, val w: Int, val h: Int, val video: String? = null, val videoMs: Int = 0)
 
 data class ImportResult(val photos: List<Imported>, val failed: Int)
 
@@ -49,6 +50,7 @@ class PhotoImporter(context: Context, private val store: ProjectStore) {
         }
 
     private fun importOne(projectId: String, uri: Uri): Imported {
+        if (resolver.getType(uri)?.startsWith("video/") == true) return importClip(projectId, uri)
         val source = ImageDecoder.createSource(resolver, uri)
         var hasAlpha = false
         val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
@@ -79,7 +81,33 @@ class PhotoImporter(context: Context, private val store: ProjectStore) {
         return imported
     }
 
+    /** Copies the clip in untouched and keeps its first frame beside it as the frame's still. */
+    private fun importClip(projectId: String, uri: Uri): Imported {
+        val base = UUID.randomUUID().toString()
+        val dir = store.photosDir(projectId)
+        val clip = File(dir, "$base.mp4")
+        val poster = File(dir, "$base.jpg")
+        try {
+            val input = resolver.openInputStream(uri) ?: error("Could not open the video")
+            input.use { src -> clip.outputStream().use { src.copyTo(it, 1 shl 16) } }
+            val info = probeClip(clip, POSTER_SIDE)
+            try {
+                poster.outputStream().use { out ->
+                    check(info.poster.compress(Bitmap.CompressFormat.JPEG, 92, out)) { "Could not encode the video's still" }
+                }
+                return Imported(poster.name, info.poster.width, info.poster.height, clip.name, info.durationMs)
+            } finally {
+                info.poster.recycle()
+            }
+        } catch (t: Throwable) {
+            clip.delete()
+            poster.delete()
+            throw t
+        }
+    }
+
     private companion object {
+        const val POSTER_SIDE = 2048
         const val MAX_SIDE = 8192
         const val MAX_PIXELS = 24_000_000.0
     }

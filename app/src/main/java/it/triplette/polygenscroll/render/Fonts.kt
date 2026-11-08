@@ -24,6 +24,22 @@ object Fonts {
             TextFont.DOTO -> app.resources.getFont(R.font.doto_black)
             TextFont.SERIF -> Typeface.create(Typeface.SERIF, Typeface.NORMAL)
             TextFont.SERIF_ITALIC -> Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+            TextFont.SERIF_BOLD -> Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            TextFont.THIN -> system("sans-serif-thin")
+            TextFont.LIGHT -> system("sans-serif-light")
+            TextFont.BLACK -> system("sans-serif-black")
+            TextFont.CONDENSED -> system("sans-serif-condensed")
+            TextFont.CONDENSED_BOLD -> system("sans-serif-condensed", Typeface.BOLD)
+            TextFont.SMALL_CAPS -> system("sans-serif-smallcaps")
+            TextFont.TYPEWRITER -> system("serif-monospace")
+            TextFont.SCRIPT -> system("cursive")
+            TextFont.CASUAL -> system("casual")
         }
     }
+
+    /**
+     * A family from the system font config. Every Android build since 5.0 maps these names, but a
+     * maker may point them at its own faces, so the look can differ a little between phones.
+     */
+    private fun system(family: String, style: Int = Typeface.NORMAL): Typeface = Typeface.create(family, style)
 }
