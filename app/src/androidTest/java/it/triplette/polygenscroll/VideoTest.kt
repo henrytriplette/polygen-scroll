@@ -53,7 +53,10 @@ class VideoTest {
         File(context.cacheDir, "export").deleteRecursively()
     }
 
-    private fun red(frame: Int) = frame * STEP
+    // Red counts frames within each run of 16; green says which run, for clips longer than that.
+    // Steps this wide stay readable through two rounds of video compression.
+    private fun red(frame: Int) = (frame % 16) * STEP
+    private fun green(frame: Int) = 20 + (frame / 16) * 36
 
     private fun makeClip(name: String, w: Int, h: Int, frames: Int, rotation: Int = 0): File {
         val file = File(dir, name)
@@ -62,7 +65,7 @@ class VideoTest {
         val white = Paint().apply { color = Color.WHITE }
         ClipEncoder(file, w, h, ClipEncoder.FPS, rotation).use { encoder ->
             for (f in 0 until frames) {
-                bitmap.eraseColor(Color.rgb(red(f), 90, 160))
+                bitmap.eraseColor(Color.rgb(red(f), green(f), 160))
                 canvas.drawRect(0f, 0f, w / 4f, h / 4f, white)
                 encoder.add(bitmap, f * 1_000_000L / ClipEncoder.FPS)
             }
@@ -80,8 +83,67 @@ class VideoTest {
     }
 
     private fun assertFrame(expected: Int, bitmap: Bitmap?) {
-        val got = bitmap!!.redAt(0.7f, 0.7f)
+        val p = bitmap!!.getPixel((bitmap.width * 0.7f).toInt(), (bitmap.height * 0.7f).toInt())
+        val got = Color.red(p)
         assertTrue("wanted frame $expected (red ${red(expected)}), got red $got", abs(got - red(expected)) <= STEP / 2)
+        assertTrue("wanted frame $expected (green ${green(expected)}), got green ${Color.green(p)}", abs(Color.green(p) - green(expected)) <= 12)
+    }
+
+    private fun us(frame: Int) = frame * 1_000_000L / ClipEncoder.FPS
+
+    @Test
+    fun readerSeeksStraightToATrimPointAndLoopsBackToIt() {
+        val clip = makeClip("long.mp4", 320, 180, 96)
+        ClipFrames(clip, 320).use { reader ->
+            // Further in than the reader would decode through: it seeks instead.
+            assertFrame(75, reader.frameAt(us(75)))
+            assertFrame(80, reader.frameAt(us(80)))
+            assertFrame(75, reader.frameAt(us(75)))
+            assertFrame(3, reader.frameAt(us(3)))
+        }
+    }
+
+    @Test
+    fun exportPlaysOnlyTheTrimmedPart() {
+        val clip = makeClip("trim.mp4", 640, 360, 90)
+        val info = probeClip(clip, 2048)
+        val poster = File(dir, "trim.jpg")
+        poster.outputStream().use { info.poster.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        val h = Ratio.PORTRAIT.panelH
+        val project = Project(
+            id, "Trim test", Ratio.PORTRAIT, panels = 1,
+            items = listOf(
+                Item.Photo(
+                    "v", Box(PANEL_W / 2, h / 2, PANEL_W, h), file = poster.name, pw = 640, ph = 360,
+                    video = clip.name, videoMs = info.durationMs, trimStart = 1_000, trimEnd = 2_000,
+                ),
+            ),
+        )
+        runBlocking { Exporter(context, store).renderForSharing(project, ExportOptions(ExportFormat.JPEG, 1080)) {} }
+        val out = File(context.cacheDir, "export").listFiles()!!.single()
+        val extractor = MediaExtractor()
+        extractor.setDataSource(out.path)
+        extractor.selectTrack(0)
+        var samples = 0
+        while (extractor.sampleTime >= 0) {
+            samples++
+            extractor.advance()
+        }
+        extractor.release()
+        assertEquals("one second of the clip", 30, samples)
+        val retriever = MediaMetadataRetriever()
+        retriever.setDataSource(out.path)
+        assertFrame(30, retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST))
+        assertFrame(45, retriever.getFrameAtTime(us(15), MediaMetadataRetriever.OPTION_CLOSEST))
+        assertFrame(59, retriever.getFrameAtTime(us(29), MediaMetadataRetriever.OPTION_CLOSEST))
+        retriever.release()
+    }
+
+    @Test
+    fun aTrimmedClipGetsAStillFromItsNewStart() {
+        val clip = makeClip("still.mp4", 320, 180, 60)
+        val frame = it.triplette.polygenscroll.data.clipFrameAt(clip, 1_000, 2048)!!
+        assertFrame(30, frame)
     }
 
     @Test
@@ -177,6 +239,6 @@ class VideoTest {
     }
 
     private companion object {
-        const val STEP = 8
+        const val STEP = 16
     }
 }

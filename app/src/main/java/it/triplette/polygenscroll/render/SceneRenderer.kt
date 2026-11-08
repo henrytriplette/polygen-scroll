@@ -3,16 +3,22 @@ package it.triplette.polygenscroll.render
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import it.triplette.polygenscroll.model.Bounds
+import it.triplette.polygenscroll.model.FrameShape
 import it.triplette.polygenscroll.model.Item
+import it.triplette.polygenscroll.model.Look
 import it.triplette.polygenscroll.model.Project
 import it.triplette.polygenscroll.model.TextAlign
 import it.triplette.polygenscroll.model.TextFont
@@ -29,6 +35,9 @@ import kotlin.math.sin
 /** Where a frame's pixels come from. `needW`/`needH` are the on-output size of the whole photo. */
 fun interface PhotoSource {
     fun get(file: String, needW: Int, needH: Int): Bitmap?
+
+    /** The frame a clip is showing right now while it plays; null draws its still. */
+    fun clip(item: Item.Photo, needW: Int, needH: Int): Bitmap? = null
 }
 
 enum class RenderMode {
@@ -51,6 +60,13 @@ class SceneRenderer {
     private val stickerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val shaderMatrix = Matrix()
     private val rect = RectF()
+    private val dst = RectF()
+    private val shapes = FrameShapes()
+    private var filterLook: Look? = null
+    private var filter: ColorMatrixColorFilter? = null
+
+    /** A frame's outline, for the shape picker's tiles. */
+    fun shapePath(shape: FrameShape, r: RectF): android.graphics.Path = shapes.path(shape, r, 0f, 0f, 7)
 
     private data class TextKey(
         val text: String, val font: TextFont, val size: Float, val width: Int,
@@ -84,8 +100,10 @@ class SceneRenderer {
 
     private fun mayShow(item: Item, visible: Bounds): Boolean {
         val b = item.box.bounds()
-        // A drop shadow reaches past the box.
-        val reach = if (item is Item.Photo && item.shadow) min(item.box.w, item.box.h) * SHADOW_REACH else 0f
+        // A drop shadow reaches past the box, and so does a cut-out's outline.
+        val reach = if (item !is Item.Photo) 0f else {
+            (if (item.shadow) min(item.box.w, item.box.h) * SHADOW_REACH else 0f) + (if (item.cutout) item.border else 0f)
+        }
         return Bounds(b.left - reach, b.top - reach, b.right + reach, b.bottom + reach).overlaps(visible)
     }
 
@@ -127,53 +145,86 @@ class SceneRenderer {
         canvas.restore()
     }
 
+    /** Fills a frame's outline. Plain rectangles skip the path, which is the common case and the fastest. */
+    private fun fillShape(canvas: Canvas, shape: FrameShape, r: RectF, rx: Float, ry: Float, seed: Int, p: Paint) {
+        if (shape == FrameShape.RECT) canvas.drawRoundRect(r, rx, ry, p)
+        else canvas.drawPath(shapes.path(shape, r, rx, ry, seed), p)
+    }
+
+    private fun lookFilter(look: Look): ColorMatrixColorFilter? {
+        if (!look.hasColour) return null
+        if (look != filterLook) {
+            filterLook = look
+            filter = ColorMatrixColorFilter(look.matrix())
+        }
+        return filter
+    }
+
+    /** Need for a photo's whole cover rect on the output, which is what the photo cache sizes by. */
+    private fun photoFor(item: Item.Photo, file: String, photos: PhotoSource, dw: Float, dh: Float, outputScale: Float): Bitmap? {
+        val nw = ceil(dw * outputScale).toInt()
+        val nh = ceil(dh * outputScale).toInt()
+        val moving = if (item.video != null) photos.clip(item, nw, nh) else null
+        playingClip = moving != null
+        return moving ?: photos.get(file, nw, nh)
+    }
+
+    /** Whether the last frame drawn came from a playing clip, which then needs no play mark. */
+    private var playingClip = false
+
     private fun drawPhoto(canvas: Canvas, project: Project, item: Item.Photo, photos: PhotoSource, mode: RenderMode, outputScale: Float) {
         if (item.file == null && mode == RenderMode.EXPORT) return
+        if (item.cutout) return drawCutout(canvas, project, item, photos, outputScale)
         val b = item.box
         val alpha = (item.opacity * 255).toInt().coerceIn(0, 255)
         rect.set(-b.w / 2, -b.h / 2, b.w / 2, b.h / 2)
         val rx = min(item.radius, b.w / 2)
         val ry = min(item.radius, b.h / 2)
+        val seed = item.id.hashCode()
+        val shape = item.shape
+        val matted = item.border > 0f || item.chin > 0f
 
         if (item.shadow) {
             paint.reset()
             paint.isAntiAlias = true
-            paint.color = if (item.border > 0f) item.borderColor else 0xFF808080.toInt()
+            paint.color = if (matted) item.borderColor else 0xFF808080.toInt()
             paint.alpha = alpha
             val m = min(b.w, b.h)
             paint.setShadowLayer(m * SHADOW_BLUR, 0f, m * SHADOW_DROP, 0x66000000)
-            canvas.drawRoundRect(rect, rx, ry, paint)
+            fillShape(canvas, shape, rect, rx, ry, seed, paint)
             paint.clearShadowLayer()
         }
-        if (item.border > 0f || item.chin > 0f) {
+        if (matted) {
             paint.reset()
             paint.isAntiAlias = true
             paint.color = item.borderColor
             paint.alpha = alpha
-            canvas.drawRoundRect(rect, rx, ry, paint)
+            fillShape(canvas, shape, rect, rx, ry, seed, paint)
         }
 
         val win = item.window()
         rect.set(win.left, win.top, win.right, win.bottom)
-        val irx = max(0f, rx - item.border)
-        val iry = max(0f, ry - item.border)
+        // Inside a mat, a stamp or torn print shows a plain rectangle; other shapes repeat inside.
+        val inner = if (matted && shape.edged) FrameShape.RECT else shape
+        val irx = if (inner == shape) max(0f, rx - item.border) else 0f
+        val iry = if (inner == shape) max(0f, ry - item.border) else 0f
 
         val file = item.file
         if (file == null) {
-            drawEmptyFrame(canvas, project, item, mode, irx, iry)
+            drawEmptyFrame(canvas, project, item, mode, inner, irx, iry, seed)
             return
         }
         val cover = item.coverRect()
         val dw = cover.right - cover.left
         val dh = cover.bottom - cover.top
-        val bitmap = photos.get(file, ceil(dw * outputScale).toInt(), ceil(dh * outputScale).toInt())
+        val bitmap = photoFor(item, file, photos, dw, dh, outputScale)
         paint.reset()
         paint.isAntiAlias = true
         if (bitmap == null) {
             // Still decoding: hold the frame's place instead of flashing the ground through.
             paint.color = 0xFF2A2A2A.toInt()
             paint.alpha = alpha
-            canvas.drawRoundRect(rect, irx, iry, paint)
+            fillShape(canvas, inner, rect, irx, iry, seed, paint)
             return
         }
         // A shader rather than a clip, so rounded corners stay antialiased on every canvas type.
@@ -184,16 +235,80 @@ class SceneRenderer {
         paint.shader = shader
         paint.isFilterBitmap = true
         paint.alpha = alpha
-        canvas.drawRoundRect(rect, irx, iry, paint)
+        paint.colorFilter = lookFilter(project.look)
+        fillShape(canvas, inner, rect, irx, iry, seed, paint)
         paint.shader = null
-        if (item.video != null && mode != RenderMode.EXPORT) drawVideoBadge(canvas, outputScale)
+        paint.colorFilter = null
+        if (project.look.vignette > 0f) {
+            // Darkens towards the frame's corners, the way an old lens falls off.
+            val reach = kotlin.math.hypot(rect.width(), rect.height()) / 2
+            val edge = (project.look.vignette * VIGNETTE_DARK * alpha).toInt().coerceIn(0, 255)
+            paint.shader = RadialGradient(
+                rect.centerX(), rect.centerY(), reach.coerceAtLeast(1f),
+                intArrayOf(0, 0, edge shl 24), floatArrayOf(0f, 0.42f, 1f), Shader.TileMode.CLAMP,
+            )
+            fillShape(canvas, inner, rect, irx, iry, seed, paint)
+            paint.shader = null
+        }
+        if (item.video != null && mode != RenderMode.EXPORT && !playingClip) drawVideoBadge(canvas, outputScale, centred = inner != FrameShape.RECT)
     }
 
-    /** A play mark in the frame's corner, about the same size on screen at any zoom. */
-    private fun drawVideoBadge(canvas: Canvas, outputScale: Float) {
+    /**
+     * A subject lifted out of a photo. Its mat becomes a sticker outline and its shadow a soft
+     * offset copy, both following the subject's own edge rather than the box.
+     */
+    private fun drawCutout(canvas: Canvas, project: Project, item: Item.Photo, photos: PhotoSource, outputScale: Float) {
+        val file = item.file ?: return
+        val b = item.box
+        val alpha = (item.opacity * 255).toInt().coerceIn(0, 255)
+        val cover = item.copy(border = 0f, chin = 0f).coverRect()
+        val bitmap = photoFor(item, file, photos, cover.right - cover.left, cover.bottom - cover.top, outputScale) ?: return
+        val m = min(b.w, b.h)
+        val reach = item.border + m * (SHADOW_DROP + SHADOW_BLUR)
+        canvas.save()
+        // A recropped cut-out stays inside its box, give or take its outline and shadow.
+        canvas.clipRect(-b.w / 2 - reach, -b.h / 2 - reach, b.w / 2 + reach, b.h / 2 + reach)
+        paint.reset()
+        paint.isAntiAlias = true
+        paint.isFilterBitmap = true
+        fun stamp(dx: Float, dy: Float) {
+            dst.set(cover.left + dx, cover.top + dy, cover.right + dx, cover.bottom + dy)
+            canvas.drawBitmap(bitmap, null, dst, paint)
+        }
+        if (item.shadow) {
+            paint.colorFilter = PorterDuffColorFilter(0xFF000000.toInt(), PorterDuff.Mode.SRC_IN)
+            paint.alpha = alpha * 22 / 255
+            val blur = m * SHADOW_BLUR
+            val drop = m * SHADOW_DROP + item.border
+            for (i in 0 until CUTOUT_SHADOW_STEPS) {
+                val a = 2 * Math.PI * i / CUTOUT_SHADOW_STEPS
+                stamp((cos(a) * blur * 0.6f).toFloat(), drop + (sin(a) * blur * 0.6f).toFloat())
+            }
+            stamp(0f, drop)
+        }
+        if (item.border > 0f) {
+            paint.colorFilter = PorterDuffColorFilter(item.borderColor, PorterDuff.Mode.SRC_IN)
+            paint.alpha = alpha
+            for (i in 0 until CUTOUT_OUTLINE_STEPS) {
+                val a = 2 * Math.PI * i / CUTOUT_OUTLINE_STEPS
+                stamp((cos(a) * item.border).toFloat(), (sin(a) * item.border).toFloat())
+            }
+        }
+        paint.colorFilter = lookFilter(project.look)
+        paint.alpha = alpha
+        stamp(0f, 0f)
+        paint.colorFilter = null
+        canvas.restore()
+    }
+
+    /**
+     * A play mark in the frame's corner, about the same size on screen at any zoom. A shaped
+     * frame's corner may be cut away, so there it sits in the middle.
+     */
+    private fun drawVideoBadge(canvas: Canvas, outputScale: Float, centred: Boolean) {
         val s = min(VIDEO_BADGE_PX / outputScale.coerceAtLeast(0.01f), min(rect.width(), rect.height()) * 0.3f)
-        val l = rect.left + s * 0.4f
-        val t = rect.top + s * 0.4f
+        val l = if (centred) rect.centerX() - s / 2 else rect.left + s * 0.4f
+        val t = if (centred) rect.centerY() - s / 2 else rect.top + s * 0.4f
         paint.reset()
         paint.isAntiAlias = true
         paint.color = 0x99000000.toInt()
@@ -208,27 +323,26 @@ class SceneRenderer {
         canvas.drawPath(path, paint)
     }
 
-    private fun drawEmptyFrame(canvas: Canvas, project: Project, item: Item.Photo, mode: RenderMode, rx: Float, ry: Float) {
+    private fun drawEmptyFrame(canvas: Canvas, project: Project, item: Item.Photo, mode: RenderMode, shape: FrameShape, rx: Float, ry: Float, seed: Int) {
         val dark = luminance(item.borderColor.takeIf { item.border > 0f } ?: project.ground.color) < 0.5f
         paint.reset()
         paint.isAntiAlias = true
         if (mode == RenderMode.SAMPLE) {
             // A soft gradient per frame, so a template reads as photos at thumbnail size.
-            val seed = item.id.hashCode()
             val top = SAMPLE_TONES[(seed and 0x7FFFFFFF) % SAMPLE_TONES.size]
             val bottom = SAMPLE_TONES[((seed ushr 8) and 0x7FFFFFFF) % SAMPLE_TONES.size]
             paint.shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom, top, bottom, Shader.TileMode.CLAMP)
-            canvas.drawRoundRect(rect, rx, ry, paint)
+            fillShape(canvas, shape, rect, rx, ry, seed, paint)
             paint.shader = null
             return
         }
         paint.color = if (dark) 0xFF1E1E1E.toInt() else 0xFFE2E2E2.toInt()
-        canvas.drawRoundRect(rect, rx, ry, paint)
+        fillShape(canvas, shape, rect, rx, ry, seed, paint)
         paint.color = if (dark) 0xFF7D7D7D.toInt() else 0xFF767676.toInt()
         paint.style = Paint.Style.STROKE
         // Its own outline, so frames that overlap in a layout still read as separate slots.
         paint.strokeWidth = 3f
-        canvas.drawRoundRect(rect, rx, ry, paint)
+        fillShape(canvas, shape, rect, rx, ry, seed, paint)
         val m = min(rect.width(), rect.height())
         val arm = min(m * 0.14f, 64f)
         paint.strokeWidth = max(3f, arm * 0.1f)
@@ -316,6 +430,9 @@ class SceneRenderer {
         const val SHADOW_BLUR = 0.04f
         const val SHADOW_DROP = 0.018f
         const val SHADOW_REACH = SHADOW_BLUR + SHADOW_DROP
+        const val VIGNETTE_DARK = 0.8f
+        const val CUTOUT_OUTLINE_STEPS = 16
+        const val CUTOUT_SHADOW_STEPS = 8
 
         val LOOSE = Project("", "")
         const val VIDEO_BADGE_PX = 64f

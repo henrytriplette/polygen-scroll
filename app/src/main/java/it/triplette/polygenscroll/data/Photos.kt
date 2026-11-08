@@ -106,6 +106,22 @@ class PhotoImporter(context: Context, private val store: ProjectStore) {
         }
     }
 
+    /** A new still for a trimmed clip, from its frame at `timeMs`. Returns the file's name. */
+    suspend fun posterAt(projectId: String, video: String, timeMs: Int): String? = withContext(Dispatchers.IO) {
+        val frame = runCatching { clipFrameAt(store.photo(projectId, video), timeMs, POSTER_SIDE) }.getOrNull()
+            ?: return@withContext null
+        val poster = File(store.photosDir(projectId), UUID.randomUUID().toString() + ".jpg")
+        try {
+            poster.outputStream().use { check(frame.compress(Bitmap.CompressFormat.JPEG, 92, it)) }
+            poster.name
+        } catch (_: Exception) {
+            poster.delete()
+            null
+        } finally {
+            frame.recycle()
+        }
+    }
+
     private companion object {
         const val POSTER_SIDE = 2048
         const val MAX_SIDE = 8192

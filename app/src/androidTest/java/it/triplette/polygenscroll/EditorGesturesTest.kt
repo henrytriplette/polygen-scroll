@@ -290,6 +290,51 @@ class EditorGesturesTest {
     }
 
     @Test
+    fun trimmingIsOneUndoStepAndItsNewStillRidesAlong() {
+        val clip = Item.Photo("clip", Box(540f, 675f, 500f, 500f), file = "a.jpg", pw = 100, ph = 100, video = "v.mp4", videoMs = 5_000)
+        state.commit(state.project.copy(items = state.project.items + clip))
+        state.select("clip")
+        state.setTrimLive(1_000, 5_000)
+        state.setTrimLive(1_500, 4_000)
+        state.endChange()
+        val trimmed = item("clip") as Item.Photo
+        assertEquals(1_500, trimmed.trimStart)
+        assertEquals(4_000, trimmed.trimEnd)
+        // The still taken at the new start replaces the old one without a step of its own.
+        state.setPoster("clip", "v.mp4", 1_500, "b.jpg")
+        assertEquals("b.jpg", (item("clip") as Item.Photo).file)
+        // A still for a start that has since changed is ignored.
+        state.setPoster("clip", "v.mp4", 900, "stale.jpg")
+        assertEquals("b.jpg", (item("clip") as Item.Photo).file)
+        state.undo()
+        val back = item("clip") as Item.Photo
+        assertEquals(0, back.trimStart)
+        assertEquals("a.jpg", back.file)
+        // Dragging the end to the clip's end means "to the end".
+        state.setTrimLive(0, 5_000)
+        state.endChange()
+        assertEquals(0, (item("clip") as Item.Photo).trimEnd)
+    }
+
+    @Test
+    fun aCutOutLandsOverItsSubjectJustAboveThePhoto() {
+        // The subject is the middle half of the photo, so it sits at the frame's centre.
+        state.addCutout(photo, it.triplette.polygenscroll.data.Cutout("cut.png", 400, 200, 500f, 250f, 1500f, 750f))
+        val items = state.project.items
+        val cut = items[items.indexOfFirst { it.id == "photo" } + 1] as Item.Photo
+        assertTrue(cut.cutout)
+        assertEquals(cut.id, state.selectedId)
+        // Cover fit: 2000×1000 into 700×700 shows it 1400 wide, so half of it is 700 by 350.
+        assertEquals(540f, cut.box.cx, 0.5f)
+        assertEquals(675f, cut.box.cy, 0.5f)
+        assertEquals(700f, cut.box.w, 0.5f)
+        assertEquals(350f, cut.box.h, 0.5f)
+        // And it can't be carried into a frame or swapped like a photo.
+        state.swapPhotos(cut.id, "slot")
+        assertNull((item("slot") as Item.Photo).file)
+    }
+
+    @Test
     fun lockedItemsCannotBeGrabbedOrSelectedByTapping() {
         state.commit(state.project.replace(photo.with(locked = true)))
         rule.waitForIdle()

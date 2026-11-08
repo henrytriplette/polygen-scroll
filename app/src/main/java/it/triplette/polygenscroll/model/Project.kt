@@ -42,6 +42,24 @@ enum class TextFont(val label: String) {
 
 enum class TextAlign { START, CENTER, END }
 
+/**
+ * The outline a frame cuts its photo to. `edged` shapes only change the outer edge: with a mat,
+ * the photo inside stays a plain rectangle, like a stamp or a torn print.
+ */
+enum class FrameShape(val label: String, val edged: Boolean = false) {
+    RECT("Square"),
+    OVAL("Oval"),
+    ARCH("Arch"),
+    PILL("Pill"),
+    HEXAGON("Hexagon"),
+    DIAMOND("Diamond"),
+    HEART("Heart"),
+    STAR("Star"),
+    FLOWER("Flower"),
+    STAMP("Stamp", edged = true),
+    TORN("Torn", edged = true),
+}
+
 /** Solid, or a two-stop linear gradient spanning the whole canvas. `angle` 0 runs left to right. */
 data class Ground(val color: Int, val color2: Int? = null, val angle: Float = 0f)
 
@@ -65,6 +83,9 @@ sealed class Item {
         val ph: Int = 0,
         val video: String? = null,
         val videoMs: Int = 0,
+        /** The part of the clip that plays, in ms. `trimEnd` 0 runs to the end. */
+        val trimStart: Int = 0,
+        val trimEnd: Int = 0,
         /** On top of the cover fit; 1 fills the frame exactly. */
         val zoom: Float = 1f,
         /** -1..1 across the part of the photo the frame crops away. */
@@ -76,10 +97,25 @@ sealed class Item {
         val chin: Float = 0f,
         val borderColor: Int = 0xFFFFFFFF.toInt(),
         val shadow: Boolean = false,
+        val shape: FrameShape = FrameShape.RECT,
+        /** A subject lifted out of a photo: a transparent PNG whose shadow follows its outline. */
+        val cutout: Boolean = false,
         override val opacity: Float = 1f,
         override val locked: Boolean = false,
         override val hidden: Boolean = false,
-    ) : Item()
+    ) : Item() {
+        val clipEndMs: Int get() = if (trimEnd > 0) trimEnd.coerceAtMost(videoMs) else videoMs
+
+        /** How long the clip plays once trimmed; at least a millisecond so loops can't divide by zero. */
+        val clipLengthMs: Int get() = (clipEndMs - trimStart).coerceAtLeast(1)
+
+        /** Carries a photo or clip, with its trim, into another frame, leaving the frame's own styling. */
+        fun withContentOf(other: Photo): Photo = copy(
+            file = other.file, pw = other.pw, ph = other.ph,
+            video = other.video, videoMs = other.videoMs, trimStart = other.trimStart, trimEnd = other.trimEnd,
+            zoom = 1f, panX = 0f, panY = 0f,
+        )
+    }
 
     data class Text(
         override val id: String,
@@ -136,6 +172,8 @@ data class Project(
     val ratio: Ratio = Ratio.PORTRAIT,
     val panels: Int = 3,
     val ground: Ground = Ground(0xFF000000.toInt()),
+    /** One grade over every photo and clip, so a post reads as one set. */
+    val look: Look = Look.NONE,
     val items: List<Item> = emptyList(),
     val updatedAt: Long = 0L,
 ) {

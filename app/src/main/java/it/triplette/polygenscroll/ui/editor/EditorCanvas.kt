@@ -33,6 +33,7 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import it.triplette.polygenscroll.data.ClipPlayer
 import it.triplette.polygenscroll.data.PreviewPhotos
 import it.triplette.polygenscroll.model.Bounds
 import it.triplette.polygenscroll.model.Item
@@ -57,9 +58,11 @@ fun EditorCanvas(
     onTapEmptyFrame: (Item.Photo) -> Unit,
     onEditText: (Item.Text) -> Unit,
     modifier: Modifier = Modifier,
+    player: ClipPlayer? = null,
 ) {
     val c = Pg.colors
     val renderer = remember { SceneRenderer() }
+    val source = remember(photos, player) { player?.over(photos) ?: photos }
     val density = LocalDensity.current
     val tapEmpty by rememberUpdatedState(onTapEmptyFrame)
     val editText by rememberUpdatedState(onEditText)
@@ -86,6 +89,7 @@ fun EditorCanvas(
             },
     ) {
         photos.version // A decode finishing must trigger a redraw.
+        player?.version // So must a playing clip's next frame.
         val project = state.project
         val v = state.view
         val panelPx = PANEL_W * v.scale
@@ -97,7 +101,7 @@ fun EditorCanvas(
             translate(v.x, v.y)
             scale(v.scale, v.scale)
             val inView = Bounds((0f - v.x) / v.scale, (0f - v.y) / v.scale, (size.width - v.x) / v.scale, (size.height - v.y) / v.scale)
-            renderer.draw(this, project, photos, RenderMode.EDIT, outputScale = v.scale, visible = inView)
+            renderer.draw(this, project, source, RenderMode.EDIT, outputScale = v.scale, visible = inView)
             restore()
 
             // Panel numbers above the canvas, so the current swipe is always known.
@@ -271,7 +275,7 @@ private suspend fun PointerInputScope.editorGestures(
 
         // Holding still on a photo picks it up, to drop onto another frame.
         val carry = if (touch == Touch.PAN || touch == Touch.MOVE) {
-            (state.hit(startCanvas.x, startCanvas.y, 0f) as? Item.Photo)?.takeIf { it.file != null }
+            (state.hit(startCanvas.x, startCanvas.y, 0f) as? Item.Photo)?.takeIf { it.file != null && !it.cutout }
         } else null
         var hold = HOLD_MOVED
         if (carry != null) {

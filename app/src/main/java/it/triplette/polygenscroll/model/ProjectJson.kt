@@ -19,6 +19,7 @@ object ProjectJson {
             p.ground.color2?.let { put("color2", it) }
             put("angle", p.ground.angle.toDouble())
         })
+        if (!p.look.isNone) put("look", encodeLook(p.look))
         put("items", JSONArray().apply { p.items.forEach { put(encodeItem(it)) } })
     }.toString()
 
@@ -37,6 +38,7 @@ object ProjectJson {
                 color2 = if (g.has("color2")) g.getInt("color2") else null,
                 angle = g.optDouble("angle", 0.0).toFloat(),
             ),
+            look = o.optJSONObject("look")?.let(::decodeLook) ?: Look.NONE,
             items = (0 until items.length()).map { decodeItem(items.getJSONObject(it)) },
         )
     }
@@ -60,7 +62,11 @@ object ProjectJson {
                 item.video?.let {
                     put("video", it)
                     put("videoMs", item.videoMs)
+                    if (item.trimStart > 0) put("trimStart", item.trimStart)
+                    if (item.trimEnd > 0) put("trimEnd", item.trimEnd)
                 }
+                if (item.shape != FrameShape.RECT) put("shape", item.shape.name)
+                if (item.cutout) put("cutout", true)
                 put("zoom", item.zoom.toDouble())
                 put("panX", item.panX.toDouble())
                 put("panY", item.panY.toDouble())
@@ -102,6 +108,8 @@ object ProjectJson {
                 ph = o.optInt("ph"),
                 video = if (o.has("video")) o.getString("video") else null,
                 videoMs = o.optInt("videoMs"),
+                trimStart = o.optInt("trimStart"),
+                trimEnd = o.optInt("trimEnd"),
                 zoom = o.optDouble("zoom", 1.0).toFloat(),
                 panX = o.float("panX"),
                 panY = o.float("panY"),
@@ -110,6 +118,8 @@ object ProjectJson {
                 chin = o.float("chin"),
                 borderColor = o.optInt("borderColor", 0xFFFFFFFF.toInt()),
                 shadow = o.optBoolean("shadow"),
+                shape = enumOr(o.optString("shape"), FrameShape.RECT),
+                cutout = o.optBoolean("cutout"),
                 opacity = opacity, locked = locked, hidden = hidden,
             )
             "text" -> Item.Text(
@@ -131,6 +141,32 @@ object ProjectJson {
             )
         }
     }
+
+    private fun encodeLook(l: Look) = JSONObject().apply {
+        put("name", l.name)
+        put("exposure", l.exposure.toDouble())
+        put("contrast", l.contrast.toDouble())
+        put("saturation", l.saturation.toDouble())
+        put("warmth", l.warmth.toDouble())
+        put("fade", l.fade.toDouble())
+        put("vignette", l.vignette.toDouble())
+        if (l.tone != 0) {
+            put("tone", l.tone)
+            put("toneAmount", l.toneAmount.toDouble())
+        }
+    }
+
+    private fun decodeLook(o: JSONObject) = Look(
+        name = o.optString("name"),
+        exposure = o.float("exposure").coerceIn(-1f, 1f),
+        contrast = o.float("contrast").coerceIn(-1f, 1f),
+        saturation = o.float("saturation").coerceIn(-1f, 1f),
+        warmth = o.float("warmth").coerceIn(-1f, 1f),
+        fade = o.float("fade").coerceIn(0f, 1f),
+        vignette = o.float("vignette").coerceIn(0f, 1f),
+        tone = o.optInt("tone"),
+        toneAmount = o.float("toneAmount").coerceIn(0f, 1f),
+    )
 
     private fun JSONObject.float(key: String): Float = optDouble(key, 0.0).toFloat()
 

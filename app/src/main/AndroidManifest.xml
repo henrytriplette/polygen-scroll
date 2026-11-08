@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+        ML Kit asks for the network to send usage statistics. The app never needs it: the cut-out
+        model is fetched by Google Play services in its own process, and photos stay on the phone.
+    -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
 
     <queries>
         <!-- Whether to offer the direct Instagram button on the export screen. -->

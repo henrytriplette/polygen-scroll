@@ -8,6 +8,8 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import it.triplette.polygenscroll.data.ClipPlayer
+import it.triplette.polygenscroll.data.CutoutMaker
 import it.triplette.polygenscroll.data.ExportFormat
 import it.triplette.polygenscroll.data.PhotoImporter
 import it.triplette.polygenscroll.data.PreviewPhotos
@@ -53,6 +55,7 @@ class AppState(context: Context) {
     val settings = Settings(context)
     val importer = PhotoImporter(context, store)
     val exporter = Exporter(context.applicationContext, store)
+    val cutouts = CutoutMaker(context, store)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** Writes never overlap, and they outlive the screen that asked for them. */
@@ -88,6 +91,8 @@ class AppState(context: Context) {
     }
 
     fun previewPhotos(id: String) = PreviewPhotos(scope) { store.photo(id, it) }
+
+    fun clipPlayer(id: String) = ClipPlayer(scope) { store.photo(id, it) }
 
     // --- editor lifetime ----------------------------------------------------------------------
 

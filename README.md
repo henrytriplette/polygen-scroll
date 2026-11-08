@@ -25,13 +25,22 @@ Everything is free and on the device: no account, no uploads, no subscription, n
 - **Freeform editing.** Photos, frames, text in 17 typefaces, 56 vector stickers and overlays
   (grain, halftone, tape, film, labels) and over 300 emoji, with crop, corners, mats, shadows,
   opacity, layers and locking. Hold a photo to carry it onto another frame and swap the two.
-- **Video in frames.** Any frame takes a clip. Panels with video export as MP4, so a post can mix
-  stills and moving panels.
+- **Shaped frames.** Oval, arch, pill, hexagon, diamond, heart, star, flower, postage stamp and
+  torn paper. Mats and shadows follow the shape.
+- **Cut-outs.** Lift the subject out of any photo; it lands exactly over itself, ready to pull
+  out of its frame, with an outline and a shadow that follow its edge.
+- **One look for the whole post.** Eleven presets after the classic rangefinder renderings
+  (Classic, Vivid, Natural, Chrome, Faded, Teal, Mono, Mono HC, Selenium, Sepia, Blue), plus
+  exposure, contrast, colour, warmth, fade and vignette. Applied to every photo and clip.
+- **Video in frames.** Any frame takes a clip. Trim it on a filmstrip, play it in the editor and
+  preview, and panels with video export as MP4, so a post can mix stills and moving panels.
 - **Seam-aware snapping** to panel edges and centres, the canvas and other items, with guide lines.
 - **Undo and redo** for every change, 200 steps.
 - **Autosave.** Writes are atomic, and the open project comes back after the system kills the app.
-- **Swipe preview** of the real panels, then **export** as JPG or PNG at 1080 or 1440 wide, to the
-  gallery or the share sheet, with a direct Instagram button when Instagram is installed.
+- **Swipe preview** of the real panels with clips playing, a strip view, and a **profile grid**
+  view that shows the first panel as a 3:4 tile with the part the grid crops away shaded.
+- **Export** as JPG or PNG at 1080 or 1440 wide, to the gallery or the share sheet, with a direct
+  Instagram button when Instagram is installed.
 
 ## Gestures
 
@@ -56,18 +65,26 @@ Everything is free and on the device: no account, no uploads, no subscription, n
   decodes each photo for its size on screen in power-of-two steps, showing the nearest size it has
   until the right one lands. A GPU only keeps a screenful or two of textures, so anything larger
   gets re-uploaded on every frame. Export skips everything outside the panel it is drawing.
-- **Clips are stills until export.** A video frame keeps its first frame as an ordinary photo, so
-  the editor, previews and thumbnails draw it like any other. Export decodes each clip straight
-  through with `MediaCodec`, converts only the frames it shows, at the size they show, and feeds
-  the rendered panel to an H.264 encoder through EGL, which stamps every frame with its exact
-  time. Portrait phone clips are turned upright from their rotation tag.
+- **A clip is a still that can move.** A video frame keeps the frame at its trim start as an
+  ordinary photo, so thumbnails and the strip draw it like any other. Playing, in the editor and
+  preview, decodes the clips on screen with `MediaCodec` on one shared clock, a few hundred pixels
+  across, into a ring of bitmaps the canvas draws from. Export decodes each clip at full size,
+  converts only the frames it shows, and feeds the rendered panel to an H.264 encoder through
+  EGL, which stamps every frame with its exact time. Portrait phone clips are turned upright from
+  their rotation tag, and a trimmed clip seeks straight to its start.
+- **Looks cost nothing per pixel.** A look folds into one colour matrix the GPU applies as it
+  draws each photo, plus a radial vignette per frame, so it works the same on stills, playing
+  clips and the export.
+- **Cut-outs run on the phone.** ML Kit's subject segmentation finds the subject; its model is
+  fetched once by Google Play services, outside this app, and the app holds no internet permission
+  (it's stripped from ML Kit's manifest), so photos never leave the device.
 - **Emoji and the extra typefaces come from the phone.** Nothing extra ships in the APK; the extra
   faces are Android's standard font families, so a maker's own fonts may change them a little.
 - **The document is immutable.** A history entry is the previous `Project`; a gesture updates it
   live and pushes one entry when the finger lifts.
 - **Projects own their photos.** Each is a folder of `project.json`, `thumb.jpg` and `photos/`.
   Imports are copied in with EXIF rotation baked, so a project needs no gallery permission and never
-  breaks when an original moves. The app asks for no permissions at all.
+  breaks when an original moves. The app asks for no runtime permissions.
 
 ## Layout
 
@@ -110,9 +127,9 @@ on a real phone hasn't been measured.
 ## Not in this version
 
 - **Sound.** Video panels are silent; Instagram adds music at posting time anyway.
-- **Playback in the editor.** Clips show their first frame while editing and in the preview, with
-  a play mark; the motion appears in the exported MP4. There is no trimming yet: a panel runs as
-  long as its longest clip, up to a minute, and shorter clips loop.
+- **Per-clip timing.** A panel runs as long as its longest trimmed clip, up to a minute, and
+  shorter clips loop; clips can't yet be offset against each other or slowed down.
+- **Cut-outs without Google Play services.** Phones without it get a message instead.
 - **Direct posting.** Instagram offers no public way for an app to publish straight to a personal
   account, so the button hands the panels to Instagram's own share screen, in order.
 

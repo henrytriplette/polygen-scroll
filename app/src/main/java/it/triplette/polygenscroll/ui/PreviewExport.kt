@@ -43,8 +43,22 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import it.triplette.polygenscroll.data.ClipPlayer
 import it.triplette.polygenscroll.data.ExportFormat
 import it.triplette.polygenscroll.data.PreviewPhotos
+import it.triplette.polygenscroll.data.clipTargets
+import it.triplette.polygenscroll.model.GRID_ASPECT
+import it.triplette.polygenscroll.model.gridCrop
+import it.triplette.polygenscroll.render.PhotoSource
 import it.triplette.polygenscroll.export.Exporter
 import it.triplette.polygenscroll.export.ExportOptions
 import it.triplette.polygenscroll.export.clipsIn
@@ -67,13 +81,33 @@ import it.triplette.polygenscroll.ui.components.displayStyle
 import it.triplette.polygenscroll.ui.theme.Pg
 import kotlinx.coroutines.launch
 
-/** Swipes through the real panels at phone width, exactly as a follower would. */
+private const val SWIPE = "swipe"
+private const val STRIP = "strip"
+private const val GRID = "grid"
+
+/** Swipes through the real panels at phone width, exactly as a follower would, clips playing. */
 @Composable
-fun PreviewLayer(project: Project, photos: PreviewPhotos, onBack: () -> Unit, onExport: () -> Unit) {
+fun PreviewLayer(project: Project, photos: PreviewPhotos, player: ClipPlayer, onBack: () -> Unit, onExport: () -> Unit) {
     val c = Pg.colors
     val pager = rememberPagerState { project.panels }
     val renderer = remember { SceneRenderer() }
-    var strip by rememberSaveable { mutableStateOf(false) }
+    val source = remember(photos, player) { player.over(photos) }
+    var mode by rememberSaveable { mutableStateOf(SWIPE) }
+    val screenPx = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+
+    // Plays what's on screen: the current page, the whole strip, or the grid's cover.
+    LaunchedEffect(mode, pager.currentPage, project) {
+        val panel = { i: Int -> Bounds(i * PANEL_W, 0f, (i + 1) * PANEL_W, project.height) }
+        player.play(
+            when (mode) {
+                SWIPE -> clipTargets(project, panel(pager.currentPage), screenPx / PANEL_W)
+                STRIP -> clipTargets(project, Bounds(0f, 0f, project.width, project.height), screenPx / PANEL_W / 2)
+                else -> clipTargets(project, panel(0), screenPx / PANEL_W)
+            },
+        )
+    }
+    DisposableEffect(player) { onDispose { player.stop() } }
+
     Layer(onBack) {
         Column(
             Modifier
@@ -84,25 +118,28 @@ fun PreviewLayer(project: Project, photos: PreviewPhotos, onBack: () -> Unit, on
             Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(Glyph.CLOSE, "Close preview", onBack)
                 Spacer(Modifier.weight(1f))
-                Segmented(listOf(false to "Swipe", true to "Strip"), strip, { strip = it })
+                Segmented(listOf(SWIPE to "Swipe", STRIP to "Strip", GRID to "Grid"), mode, { mode = it })
                 Spacer(Modifier.width(8.dp))
                 PillButton("Export", onExport, primary = true)
                 Spacer(Modifier.width(4.dp))
             }
             Hairline()
-            if (strip) {
+            if (mode == GRID) {
+                ProfileGrid(project, source, photos, player, renderer, Modifier.weight(1f))
+            } else if (mode == STRIP) {
                 Box(
                     Modifier.weight(1f).fillMaxWidth().horizontalScroll(rememberScrollState()),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Canvas(Modifier.fillMaxHeight(0.7f).aspectRatio(project.stripAspect).clipToBounds()) {
                         photos.version
+                        player.version
                         val scale = size.height / project.height
                         drawContext.canvas.nativeCanvas.apply {
                             save()
                             scale(scale, scale)
                             clipRect(0f, 0f, project.width, project.height)
-                            renderer.draw(this, project, photos, RenderMode.EXPORT, outputScale = scale)
+                            renderer.draw(this, project, source, RenderMode.EXPORT, outputScale = scale)
                             restore()
                         }
                     }
@@ -112,6 +149,7 @@ fun PreviewLayer(project: Project, photos: PreviewPhotos, onBack: () -> Unit, on
                     HorizontalPager(pager, Modifier.fillMaxWidth(), beyondViewportPageCount = 1) { page ->
                         Canvas(Modifier.fillMaxWidth().aspectRatio(PANEL_W / project.height).clipToBounds()) {
                             photos.version
+                            player.version
                             val scale = size.width / PANEL_W
                             drawContext.canvas.nativeCanvas.apply {
                                 save()
@@ -119,7 +157,7 @@ fun PreviewLayer(project: Project, photos: PreviewPhotos, onBack: () -> Unit, on
                                 translate(-page * PANEL_W, 0f)
                                 clipRect(0f, 0f, project.width, project.height)
                                 val thisPage = Bounds(page * PANEL_W, 0f, (page + 1) * PANEL_W, project.height)
-                                renderer.draw(this, project, photos, RenderMode.EXPORT, outputScale = scale, visible = thisPage)
+                                renderer.draw(this, project, source, RenderMode.EXPORT, outputScale = scale, visible = thisPage)
                                 restore()
                             }
                         }
@@ -142,6 +180,84 @@ fun PreviewLayer(project: Project, photos: PreviewPhotos, onBack: () -> Unit, on
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * How the post sits on a profile: its first panel as one 3:4 tile among others, then that panel
+ * in full with the part the grid drops shaded, so faces and words can be kept inside.
+ */
+@Composable
+private fun ProfileGrid(
+    project: Project,
+    source: PhotoSource,
+    photos: PreviewPhotos,
+    player: ClipPlayer,
+    renderer: SceneRenderer,
+    modifier: Modifier,
+) {
+    val c = Pg.colors
+    val crop = project.gridCrop()
+    Column(
+        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        SectionHeader("01", "Profile grid", note = "3:4 TILES")
+        // The cover, then neutral stand-ins for the posts around it.
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            for (row in 0 until 3) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    for (col in 0 until 3) {
+                        val tile = Modifier.weight(1f).aspectRatio(GRID_ASPECT)
+                        if (row == 0 && col == 0) {
+                            Canvas(tile.clipToBounds()) {
+                                photos.version
+                                player.version
+                                val scale = size.height / (crop.bottom - crop.top)
+                                drawContext.canvas.nativeCanvas.apply {
+                                    save()
+                                    scale(scale, scale)
+                                    translate(-crop.left, -crop.top)
+                                    clipRect(crop.left, crop.top, crop.right, crop.bottom)
+                                    renderer.draw(this, project, source, RenderMode.EXPORT, outputScale = scale, visible = crop)
+                                    restore()
+                                }
+                            }
+                        } else {
+                            Box(tile.background(if ((row + col) % 2 == 0) c.panel2 else c.panel3))
+                        }
+                    }
+                }
+            }
+        }
+        Caption(
+            if (crop.left > 0f) "Profile grids crop every post to 3:4 from the middle, so the first panel loses a strip at each side."
+            else if (crop.top > 0f) "Profile grids crop every post to 3:4 from the middle, so the first panel loses its top and bottom."
+            else "This ratio fills a profile grid tile exactly; nothing is cropped.",
+        )
+        Kicker("First panel")
+        Canvas(Modifier.fillMaxWidth(0.72f).aspectRatio(PANEL_W / project.height).clipToBounds()) {
+            photos.version
+            player.version
+            val scale = size.width / PANEL_W
+            drawContext.canvas.nativeCanvas.apply {
+                save()
+                scale(scale, scale)
+                clipRect(0f, 0f, PANEL_W, project.height)
+                renderer.draw(this, project, source, RenderMode.EXPORT, outputScale = scale, visible = Bounds(0f, 0f, PANEL_W, project.height))
+                restore()
+            }
+            val shade = Color.Black.copy(alpha = 0.6f)
+            val l = crop.left * scale
+            val t = crop.top * scale
+            val r = crop.right * scale
+            val b = crop.bottom * scale
+            drawRect(shade, Offset.Zero, Size(l, size.height))
+            drawRect(shade, Offset(r, 0f), Size(size.width - r, size.height))
+            drawRect(shade, Offset(l, 0f), Size(r - l, t))
+            drawRect(shade, Offset(l, b), Size(r - l, size.height - b))
+            drawRect(c.accent, Offset(l, t), Size(r - l, b - t), style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()))))
         }
     }
 }
@@ -246,7 +362,7 @@ fun ExportLayer(app: AppState, project: Project, onBack: () -> Unit) {
                     Spacer(Modifier.height(12.dp))
                     Caption(
                         (if (clipPanels == 1) "1 panel has video and" else "$clipPanels panels have video and") +
-                            " will save as MP4: 1080 wide, silent, as long as its longest clip up to a minute. Shorter clips loop.",
+                            " will save as MP4: 1080 wide, silent, as long as its longest trimmed clip up to a minute. Shorter clips loop.",
                     )
                 }
                 val empties = project.emptyFrames.size

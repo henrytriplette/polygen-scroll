@@ -48,8 +48,15 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import it.triplette.polygenscroll.data.CutoutFailed
 import it.triplette.polygenscroll.data.PreviewPhotos
+import it.triplette.polygenscroll.data.clipTargets
+import it.triplette.polygenscroll.model.FrameShape
 import it.triplette.polygenscroll.model.Item
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import it.triplette.polygenscroll.render.Stickers
 import it.triplette.polygenscroll.model.Project
 import it.triplette.polygenscroll.model.isOverlay
@@ -83,9 +90,57 @@ fun EditorScreen(app: AppState, initial: Project) {
     var export by rememberSaveable { mutableStateOf(false) }
     var pendingPick by rememberSaveable { mutableStateOf(PICK_ADD) }
 
+    val player = remember(initial.id) { app.clipPlayer(initial.id) }
+    // Its own player, so the editor's stopping as the preview opens can't stop the preview's.
+    val previewPlayer = remember(initial.id) { app.clipPlayer(initial.id) }
+
     DisposableEffect(state) {
         app.attachEditor(state, photos)
-        onDispose { app.detachEditor() }
+        onDispose {
+            app.detachEditor()
+            player.stop()
+        }
+    }
+
+    // While playing, the clips on screen move; panning brings others in. The short wait lets a
+    // trim handle or a pan settle before decoders restart.
+    LaunchedEffect(state, player) {
+        snapshotFlow {
+            if (state.playing && !preview && !export) clipTargets(state.project, state.view.visible(), state.view.scale)
+            else emptyList()
+        }
+            .distinctUntilChanged()
+            .collectLatest { targets ->
+                if (targets.isNotEmpty() && player.playing) delay(150)
+                player.play(targets)
+            }
+    }
+
+    fun refreshPoster(clip: Item.Photo) {
+        val video = clip.video ?: return
+        scope.launch {
+            val file = app.importer.posterAt(state.project.id, video, clip.trimStart) ?: return@launch
+            state.setPoster(clip.id, video, clip.trimStart, file)
+        }
+    }
+
+    fun cutOut(photo: Item.Photo) {
+        val file = photo.file ?: return
+        scope.launch {
+            state.busy = "LIFTING THE SUBJECT"
+            try {
+                val cut = app.cutouts.cut(state.project.id, file, photo.pw, photo.ph) { state.busy = it }
+                state.addCutout(state.project.item(photo.id) as? Item.Photo ?: photo, cut)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: CutoutFailed) {
+                state.notice = e.message
+            } catch (e: Exception) {
+                state.notice = "The cut-out didn't work: ${e.message ?: "unknown error"}"
+            } finally {
+                state.busy = null
+            }
+        }
     }
 
     fun importInto(uris: List<Uri>, apply: (List<it.triplette.polygenscroll.data.Imported>) -> Unit) {
@@ -166,6 +221,7 @@ fun EditorScreen(app: AppState, initial: Project) {
                     onTapEmptyFrame = { pickFor(it) },
                     onEditText = { state.editingText = it.id },
                     modifier = Modifier.fillMaxSize(),
+                    player = player,
                 )
                 ViewReadout(state, Modifier.align(Alignment.TopEnd).padding(8.dp))
                 state.notice?.let { message ->
@@ -216,7 +272,9 @@ fun EditorScreen(app: AppState, initial: Project) {
             }
 
             state.sheet?.let { sheet ->
-                Box(Modifier.fillMaxWidth().padding(14.dp)) { SheetContent(sheet, state, photos) }
+                Box(Modifier.fillMaxWidth().padding(14.dp)) {
+                    SheetContent(sheet, state, photos, resolve = { app.store.photo(state.project.id, it) }, onTrimmed = ::refreshPoster)
+                }
                 Hairline()
             }
 
@@ -226,6 +284,7 @@ fun EditorScreen(app: AppState, initial: Project) {
                 selected != null -> SelectionBar(
                     state, selected,
                     onReplace = { (selected as? Item.Photo)?.let { pickFor(it) } },
+                    onCutOut = { (selected as? Item.Photo)?.let { cutOut(it) } },
                 )
                 else -> MainBar(
                     state,
@@ -250,7 +309,7 @@ fun EditorScreen(app: AppState, initial: Project) {
             )
         }
         if (preview) {
-            PreviewLayer(state.project, photos, onBack = { preview = false }, onExport = { preview = false; export = true })
+            PreviewLayer(state.project, photos, previewPlayer, onBack = { preview = false }, onExport = { preview = false; export = true })
         }
         if (export) {
             ExportLayer(app, state.project, onBack = { export = false })
@@ -280,9 +339,18 @@ private fun ViewReadout(state: EditorState, modifier: Modifier) {
 }
 
 @Composable
-private fun SheetContent(sheet: EditorSheet, state: EditorState, photos: PreviewPhotos) {
+private fun SheetContent(
+    sheet: EditorSheet,
+    state: EditorState,
+    photos: PreviewPhotos,
+    resolve: (String) -> java.io.File,
+    onTrimmed: (Item.Photo) -> Unit,
+) {
     val selected = state.selected
     when (sheet) {
+        EditorSheet.TRIM -> TrimSheet(state, resolve, onTrimmed)
+        EditorSheet.LOOK -> LookSheet(state, photos)
+        EditorSheet.SHAPE -> ShapeSheet(state)
         EditorSheet.STICKERS -> StickerSheet(state)
         EditorSheet.GROUND -> GroundSheet(state)
         EditorSheet.PANELS -> PanelsSheet(state, photos)
@@ -298,8 +366,9 @@ private fun SheetContent(sheet: EditorSheet, state: EditorState, photos: Preview
         }
         EditorSheet.BORDER -> if (selected is Item.Photo) {
             Column {
-                val max = minOf(selected.box.w, selected.box.h) / 4
-                SliderRow("Mat", selected.border.coerceAtMost(max), 0f..max, state::setBorderLive, state::endChange)
+                // A cut-out's mat is an outline round the subject, which reads best kept thin.
+                val max = minOf(selected.box.w, selected.box.h) / if (selected.cutout) 12 else 4
+                SliderRow(if (selected.cutout) "Outline" else "Mat", selected.border.coerceAtMost(max), 0f..max, state::setBorderLive, state::endChange)
                 Spacer(Modifier.height(6.dp))
                 ItemColorSheet(state)
             }
@@ -330,24 +399,40 @@ private fun MainBar(state: EditorState, onAddPhotos: () -> Unit) {
         ToolChip("Text", { state.sheet = null; state.editingText = NEW_TEXT })
         SheetChip(state, "Stickers", EditorSheet.STICKERS)
         ToolChip("Frame", { state.addFrame() })
+        SheetChip(state, "Look", EditorSheet.LOOK)
         SheetChip(state, "Ground", EditorSheet.GROUND)
         SheetChip(state, "Panels", EditorSheet.PANELS)
         SheetChip(state, "Layers", EditorSheet.LAYERS)
+        if (state.project.hasVideo) PlayChip(state)
     }
 }
 
 @Composable
-private fun SelectionBar(state: EditorState, item: Item, onReplace: () -> Unit) {
+private fun PlayChip(state: EditorState) {
+    ToolChip(if (state.playing) "Pause" else "Play", { state.playing = !state.playing }, active = state.playing)
+}
+
+@Composable
+private fun SelectionBar(state: EditorState, item: Item, onReplace: () -> Unit, onCutOut: () -> Unit) {
     val c = Pg.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(Glyph.CHECK, "Done", { state.select(null); state.sheet = null }, Modifier.padding(start = 4.dp), tint = c.accent)
         Box(Modifier.width(1.dp).height(24.dp).background(c.line))
         ToolRow {
             when (item) {
-                is Item.Photo -> {
+                is Item.Photo -> if (item.cutout) {
+                    SheetChip(state, "Outline", EditorSheet.BORDER)
+                    ToolChip("Shadow", { state.toggleShadow() }, active = item.shadow)
+                } else {
                     ToolChip(if (item.file == null) "Add photo" else "Replace", onReplace)
+                    if (item.video != null) {
+                        SheetChip(state, "Trim", EditorSheet.TRIM)
+                        PlayChip(state)
+                    }
                     if (item.file != null) ToolChip("Crop", { state.sheet = null; state.cropping = true })
-                    SheetChip(state, "Corners", EditorSheet.CORNERS)
+                    if (item.file != null && item.video == null) ToolChip("Cut out", onCutOut)
+                    SheetChip(state, "Shape", EditorSheet.SHAPE)
+                    if (item.shape == FrameShape.RECT) SheetChip(state, "Corners", EditorSheet.CORNERS)
                     SheetChip(state, "Mat", EditorSheet.BORDER)
                     ToolChip("Shadow", { state.toggleShadow() }, active = item.shadow)
                 }

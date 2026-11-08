@@ -22,8 +22,8 @@ android {
         // API 29: scoped MediaStore saves need no storage permission.
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -43,7 +43,7 @@ android {
             signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
@@ -65,6 +65,10 @@ dependencies {
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    // Cut-outs: on-device subject segmentation. The model comes through Google Play services
+    // on first use, so the APK stays small and no image ever leaves the phone.
+    implementation(libs.mlkit.subject.segmentation)
+    implementation(libs.play.services.base)
 
     testImplementation(libs.junit)
     // android.jar's org.json is a stub off-device; the codec tests need the real one.

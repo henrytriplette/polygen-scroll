@@ -8,9 +8,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
+import it.triplette.polygenscroll.data.Cutout
 import it.triplette.polygenscroll.data.Imported
+import it.triplette.polygenscroll.model.Bounds
 import it.triplette.polygenscroll.model.Box
+import it.triplette.polygenscroll.model.FrameShape
 import it.triplette.polygenscroll.model.Ground
+import it.triplette.polygenscroll.model.Look
+import it.triplette.polygenscroll.model.coverRect
 import it.triplette.polygenscroll.model.Item
 import it.triplette.polygenscroll.model.MAX_PANELS
 import it.triplette.polygenscroll.model.PANEL_W
@@ -137,9 +142,12 @@ class Viewport {
         x = size.width / 2f - (panel + 0.5f) * PANEL_W * scale
         clamp(project)
     }
+
+    /** The part of the canvas on screen. */
+    fun visible(): Bounds = Bounds(-x / scale, -y / scale, (size.width - x) / scale, (size.height - y) / scale)
 }
 
-enum class EditorSheet { STICKERS, GROUND, PANELS, LAYERS, FONT, COLOR, OPACITY, CORNERS, BORDER, SPACING }
+enum class EditorSheet { STICKERS, GROUND, PANELS, LAYERS, FONT, COLOR, OPACITY, CORNERS, BORDER, SPACING, TRIM, LOOK, SHAPE }
 
 /** What a corner, edge or rotate knob does. */
 enum class Handle { NW, NE, SW, SE, N, S, E, W, ROTATE }
@@ -164,6 +172,9 @@ class EditorState(
     var editingText by mutableStateOf<String?>(null)
     var notice by mutableStateOf<String?>(null)
     var busy by mutableStateOf<String?>(null)
+
+    /** Clips move in the editor while set; otherwise they show their stills. */
+    var playing by mutableStateOf(false)
 
     val view = Viewport()
     private val renderer = SceneRenderer()
@@ -381,8 +392,62 @@ class EditorState(
 
     private fun Item.Photo.filledWith(photo: Imported) = copy(
         file = photo.file, pw = photo.w, ph = photo.h, video = photo.video, videoMs = photo.videoMs,
-        zoom = 1f, panX = 0f, panY = 0f,
+        trimStart = 0, trimEnd = 0, zoom = 1f, panX = 0f, panY = 0f,
     )
+
+    // --- clips --------------------------------------------------------------------------------
+
+    /** Live while a trim handle moves; `end` at the clip's length means "to the end". */
+    fun setTrimLive(start: Int, end: Int) = updateSelected(commit = false) { item ->
+        val clip = item as? Item.Photo ?: return@updateSelected item
+        if (clip.video == null) return@updateSelected item
+        clip.copy(trimStart = start.coerceIn(0, clip.videoMs), trimEnd = if (end >= clip.videoMs) 0 else end)
+    }
+
+    /**
+     * Swaps a clip's still for its frame at the new start. No history step of its own: the trim
+     * already made one, so undo takes the old trim and the old still back together.
+     */
+    fun setPoster(id: String, video: String, trimStart: Int, file: String) {
+        val item = project.item(id) as? Item.Photo ?: return
+        if (item.video != video || item.trimStart != trimStart || gestureBase != null) return
+        project = project.replace(item.copy(file = file))
+        onChanged(project)
+    }
+
+    // --- look and shape -----------------------------------------------------------------------
+
+    fun setLook(look: Look, live: Boolean = false) {
+        val next = project.copy(look = look)
+        if (live) live(next) else commit(next)
+    }
+
+    fun setShape(shape: FrameShape) = updateSelected { (it as? Item.Photo)?.copy(shape = shape) ?: it }
+
+    /**
+     * Puts a cut-out exactly over the subject it came from, one layer above its photo, so it
+     * starts where the eye already sees it and can be pulled out of the frame from there.
+     */
+    fun addCutout(source: Item.Photo, cut: Cutout) {
+        val cover = source.coverRect()
+        val cw = cover.right - cover.left
+        val ch = cover.bottom - cover.top
+        val lx = cover.left + (cut.left + cut.right) / 2 / source.pw * cw
+        val ly = cover.top + (cut.top + cut.bottom) / 2 / source.ph * ch
+        val at = source.box.toCanvas(lx, ly)
+        val w = (cut.right - cut.left) / source.pw * cw
+        val h = (cut.bottom - cut.top) / source.ph * ch
+        val item = Item.Photo(
+            newId(), Box(at.x, at.y, w.coerceAtLeast(MIN_SIZE), h.coerceAtLeast(MIN_SIZE), source.box.rot),
+            file = cut.file, pw = cut.w, ph = cut.h, cutout = true,
+        )
+        val items = project.items.toMutableList()
+        val i = items.indexOfFirst { it.id == source.id }
+        items.add(if (i < 0) items.size else i + 1, item)
+        commit(project.copy(items = items))
+        selectedId = item.id
+        sheet = null
+    }
 
     fun addText(text: String) {
         val panel = view.currentPanel(project)
@@ -534,7 +599,7 @@ class EditorState(
 
     /** The topmost frame at a point, photo or empty, whatever lies above it. */
     fun frameAt(x: Float, y: Float, except: String? = null): Item.Photo? =
-        project.items.lastOrNull { it is Item.Photo && !it.hidden && it.id != except && it.box.contains(x, y, 0f) } as? Item.Photo
+        project.items.lastOrNull { it is Item.Photo && !it.cutout && !it.hidden && it.id != except && it.box.contains(x, y, 0f) } as? Item.Photo
 
     fun beginSwap(id: String, screen: Offset) {
         swapFrom = id
@@ -562,10 +627,8 @@ class EditorState(
     fun swapPhotos(fromId: String, toId: String) {
         val a = project.item(fromId) as? Item.Photo ?: return
         val b = project.item(toId) as? Item.Photo ?: return
-        if (a.id == b.id) return
-        val nextA = a.copy(file = b.file, pw = b.pw, ph = b.ph, video = b.video, videoMs = b.videoMs, zoom = 1f, panX = 0f, panY = 0f)
-        val nextB = b.copy(file = a.file, pw = a.pw, ph = a.ph, video = a.video, videoMs = a.videoMs, zoom = 1f, panX = 0f, panY = 0f)
-        commit(project.replace(nextA).replace(nextB))
+        if (a.id == b.id || a.cutout || b.cutout) return
+        commit(project.replace(a.withContentOf(b)).replace(b.withContentOf(a)))
         selectedId = b.id
     }
 

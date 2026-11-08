@@ -2,8 +2,10 @@ package it.triplette.polygenscroll
 
 import it.triplette.polygenscroll.model.Bounds
 import it.triplette.polygenscroll.model.Box
+import it.triplette.polygenscroll.model.FrameShape
 import it.triplette.polygenscroll.model.Ground
 import it.triplette.polygenscroll.model.Item
+import it.triplette.polygenscroll.model.Look
 import it.triplette.polygenscroll.model.MAX_PANELS
 import it.triplette.polygenscroll.model.PANEL_W
 import it.triplette.polygenscroll.model.Project
@@ -31,6 +33,7 @@ class ModelTest {
         val project = blank.copy(
             ground = Ground(0xFF112233.toInt(), 0xFF445566.toInt(), 45f),
             updatedAt = 1234L,
+            look = Look.PRESETS.first { it.tone != 0 }.copy(exposure = 0.25f),
             items = listOf(
                 Item.Photo(
                     "a", Box(10f, 20f, 300f, 400f, 12f), file = "x.jpg", pw = 800, ph = 600,
@@ -38,7 +41,12 @@ class ModelTest {
                     borderColor = 0xFFABCDEF.toInt(), shadow = true, opacity = 0.5f, locked = true, hidden = true,
                 ),
                 Item.Photo("empty", Box(1f, 2f, 3f, 4f)),
-                Item.Photo("clip", Box(1f, 2f, 3f, 4f), file = "c.jpg", pw = 1080, ph = 1920, video = "c.mp4", videoMs = 15_500),
+                Item.Photo(
+                    "clip", Box(1f, 2f, 3f, 4f), file = "c.jpg", pw = 1080, ph = 1920, video = "c.mp4", videoMs = 15_500,
+                    trimStart = 1_200, trimEnd = 9_000, shape = FrameShape.ARCH,
+                ),
+                Item.Photo("cut", Box(1f, 2f, 3f, 4f), file = "s.png", pw = 400, ph = 900, cutout = true, border = 6f, shadow = true),
+                Item.Photo("stamp", Box(1f, 2f, 3f, 4f), shape = FrameShape.STAMP),
                 Item.Text(
                     "b", Box(1f, 2f, 3f, 4f), "Hello\nthere", TextFont.DOTO, 72f, 0xFF00FF00.toInt(),
                     TextAlign.END, 0.1f, 0xFF000000.toInt(),

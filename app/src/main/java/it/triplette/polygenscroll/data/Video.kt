@@ -27,33 +27,68 @@ internal fun probeClip(file: File, maxSide: Int): ClipInfo {
         check(duration > 0) { "Not a playable video" }
         val frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
             ?: error("Could not read the video's first frame")
-        val longest = max(frame.width, frame.height)
-        val poster = if (longest > maxSide) {
-            val f = maxSide / longest.toFloat()
-            Bitmap.createScaledBitmap(frame, (frame.width * f).roundToInt(), (frame.height * f).roundToInt(), true)
-                .also { frame.recycle() }
-        } else frame
-        return ClipInfo(poster, duration.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+        return ClipInfo(fitWithin(frame, maxSide), duration.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
     } finally {
         retriever.release()
     }
 }
 
+/** The frame showing at `timeMs`, upright, for a trimmed clip's still. */
+internal fun clipFrameAt(file: File, timeMs: Int, maxSide: Int): Bitmap? {
+    val retriever = MediaMetadataRetriever()
+    try {
+        retriever.setDataSource(file.path)
+        val frame = retriever.getFrameAtTime(timeMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST) ?: return null
+        return fitWithin(frame, maxSide)
+    } finally {
+        retriever.release()
+    }
+}
+
+/** Evenly spaced small frames across a clip, for the trim strip. Key frames only, so it's quick. */
+fun filmstrip(file: File, durationMs: Int, count: Int, height: Int): List<Bitmap> {
+    val retriever = MediaMetadataRetriever()
+    try {
+        retriever.setDataSource(file.path)
+        return (0 until count).mapNotNull { i ->
+            val t = durationMs.toLong() * 1000L * (2 * i + 1) / (2 * count)
+            retriever.getScaledFrameAtTime(t, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, height * 2, height)
+        }
+    } finally {
+        retriever.release()
+    }
+}
+
+private fun fitWithin(frame: Bitmap, maxSide: Int): Bitmap {
+    val longest = max(frame.width, frame.height)
+    if (longest <= maxSide) return frame
+    val f = maxSide / longest.toFloat()
+    return Bitmap.createScaledBitmap(frame, (frame.width * f).roundToInt().coerceAtLeast(1), (frame.height * f).roundToInt().coerceAtLeast(1), true)
+        .also { frame.recycle() }
+}
+
 /**
- * Plays a clip forward frame by frame for export. [frameAt] gives the frame showing at a time,
- * upright and scaled so its longest side is about `maxSide`. Asking for an earlier time starts
- * the clip over, which is how a short clip loops in a longer panel.
+ * Plays a clip forward frame by frame. [frameAt] gives the frame showing at a time, upright and
+ * scaled so its longest side is about `maxSide`. Asking for an earlier time, or one well ahead,
+ * seeks there, which is how a trimmed clip starts mid-way and a short clip loops.
  *
- * Decoding runs straight through without seeking, and only frames that are actually shown are
+ * Between seeks, decoding runs straight through, and only frames that are actually shown are
  * converted to RGB. Clips the decoder hands back in a layout this can't read (10-bit HDR on some
  * phones) fall back to the system frame grabber: slower, but it tone-maps them properly.
+ *
+ * With `buffers` above 1 each new frame goes into the next of that many bitmaps, so another
+ * thread can keep drawing the last one or two while this one fills; those are never recycled.
  */
-class ClipFrames(private val file: File, private val maxSide: Int) : Closeable {
+class ClipFrames(private val file: File, private val maxSide: Int, private val buffers: Int = 1) : Closeable {
     private val extractor = MediaExtractor()
     private var codec: MediaCodec? = null
     private val info = MediaCodec.BufferInfo()
     private var inputDone = false
     private var outputDone = false
+
+    /** Whether any input has gone in, and any output come out, since the decoder started. */
+    private var fed = false
+    private var outputSeen = false
     private var held = -1
     private var heldPts = 0L
     private var lastAsked = -1L
@@ -121,24 +156,17 @@ class ClipFrames(private val file: File, private val maxSide: Int) : Closeable {
         val frame = if (w > 0) {
             r.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, current!!.width, current!!.height)
         } else {
-            r.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)?.let { scaleDown(it) }
+            r.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)?.let { fitWithin(it, maxSide) }
         } ?: return current
-        current?.recycle()
+        if (buffers == 1) current?.recycle()
         current = frame
         return frame
     }
 
-    private fun scaleDown(frame: Bitmap): Bitmap {
-        val longest = max(frame.width, frame.height)
-        if (longest <= maxSide) return frame
-        val f = maxSide / longest.toFloat()
-        return Bitmap.createScaledBitmap(frame, (frame.width * f).roundToInt().coerceAtLeast(1), (frame.height * f).roundToInt().coerceAtLeast(1), true)
-            .also { frame.recycle() }
-    }
-
     private fun decodeTo(timeUs: Long): Bitmap? {
         val codec = codec!!
-        if (timeUs < lastAsked) restart(codec)
+        val jump = if (lastAsked < 0) timeUs > SEEK_AHEAD_US else timeUs < lastAsked || timeUs - lastAsked > SEEK_AHEAD_US
+        if (jump) seek(codec, timeUs)
         lastAsked = timeUs
         // The latest frame due by now: anything older is released unconverted.
         var candidate = -1
@@ -166,12 +194,25 @@ class ClipFrames(private val file: File, private val maxSide: Int) : Closeable {
         return current
     }
 
-    private fun restart(codec: MediaCodec) {
+    /** From the key frame at or before `timeUs`; the frames up to it decode and are dropped unconverted. */
+    private fun seek(codec: MediaCodec, timeUs: Long) {
+        if (!fed) {
+            // Nothing queued yet, so the decoder needs no flush: just start reading from there.
+            extractor.seekTo(timeUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            return
+        }
+        // A flush before the first output throws away the stream's setup data and the decoder
+        // stalls, so decode up to that first frame before flushing.
+        while (!outputSeen && !outputDone) {
+            val index = nextOutput(codec)
+            if (index < 0) break
+            codec.releaseOutputBuffer(index, false)
+        }
         codec.flush()
         held = -1
         inputDone = false
         outputDone = false
-        extractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+        extractor.seekTo(timeUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
     }
 
     /** The next decoded frame's buffer index, or -1 once the clip has ended. */
@@ -190,9 +231,11 @@ class ClipFrames(private val file: File, private val maxSide: Int) : Closeable {
                         codec.queueInputBuffer(inIndex, 0, size, extractor.sampleTime, 0)
                         extractor.advance()
                     }
+                    fed = true
                 }
             }
             val outIndex = codec.dequeueOutputBuffer(info, TIMEOUT_US)
+            if (outIndex >= 0 || outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) outputSeen = true
             when {
                 outIndex >= 0 -> {
                     val end = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
@@ -299,11 +342,18 @@ class ClipFrames(private val file: File, private val maxSide: Int) : Closeable {
                 pixels[o++] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
-        val bitmap = current?.takeIf { it.width == outW && it.height == outH && !it.isRecycled }
-            ?: Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888).also { current?.recycle() }
+        slot = (slot + 1) % buffers
+        val bitmap = ring[slot]?.takeIf { it.width == outW && it.height == outH && !it.isRecycled }
+            ?: Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888).also {
+                if (buffers == 1) ring[slot]?.recycle()
+                ring[slot] = it
+            }
         bitmap.setPixels(pixels, 0, outW, 0, 0, outW, outH)
         current = bitmap
     }
+
+    private val ring = arrayOfNulls<Bitmap>(buffers.coerceAtLeast(1))
+    private var slot = 0
 
     override fun close() {
         codec?.let {
@@ -314,13 +364,15 @@ class ClipFrames(private val file: File, private val maxSide: Int) : Closeable {
         retriever?.release()
         retriever = null
         extractor.release()
-        current?.recycle()
+        if (buffers == 1) current?.recycle()
         current = null
     }
 
     private class UnsupportedLayout : Exception()
 
     private companion object {
+        /** Further ahead than this, seeking beats decoding through everything in between. */
+        const val SEEK_AHEAD_US = 2_000_000L
         const val TIMEOUT_US = 5_000L
         const val PTS_SLACK_US = 1_000L
         /** About ten seconds of a decoder producing nothing at all. */

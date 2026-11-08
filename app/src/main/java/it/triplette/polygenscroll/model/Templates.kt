@@ -86,7 +86,7 @@ class Template(
     fun project(id: String, name: String, ratio: Ratio): Project {
         val b = TemplateBuilder(ratio, panels, tone)
         b.build()
-        return Project(id, name, ratio, panels, tone.ground, b.items)
+        return Project(id, name, ratio, panels, tone.ground, items = b.items)
     }
 
     /** How many frames it has; independent of the ratio. */

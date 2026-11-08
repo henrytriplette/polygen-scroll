@@ -131,27 +131,29 @@ class Exporter(private val context: Context, private val store: ProjectStore) {
         file: File,
         onFrame: suspend (Float) -> Unit,
     ) {
-        val durationUs = min(videos.maxOf { it.videoMs } * 1000L, MAX_CLIP_US).coerceAtLeast(1)
+        val durationUs = min(videos.maxOf { it.clipLengthMs } * 1000L, MAX_CLIP_US).coerceAtLeast(1)
         val count = ceil(durationUs * ClipEncoder.FPS / 1_000_000.0).toInt().coerceAtLeast(1)
         // EGL and the codecs belong to the thread that made them, so the whole clip stays on one.
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { thread ->
             withContext(thread) {
-                // One reader per clip, decoding at the largest size any frame showing it needs.
-                val readers = videos.groupBy { it.file!! }.mapValues { (_, items) ->
-                    val need = items.maxOf { item ->
-                        val cover = item.coverRect()
-                        clipSide((cover.right - cover.left) * frame.scale, (cover.bottom - cover.top) * frame.scale)
-                    }
-                    ClipFrames(store.photo(project.id, items.first().video!!), need)
+                // One reader per frame, since two frames can play different parts of one clip.
+                val readers = videos.associate { item ->
+                    val cover = item.coverRect()
+                    val need = clipSide((cover.right - cover.left) * frame.scale, (cover.bottom - cover.top) * frame.scale)
+                    item.id to ClipFrames(store.photo(project.id, item.video!!), need)
                 }
                 try {
-                    val source = PhotoSource { file, w, h -> readers[file]?.current ?: stills.get(file, w, h) }
+                    val source = object : PhotoSource {
+                        override fun get(file: String, needW: Int, needH: Int) = stills.get(file, needW, needH)
+                        override fun clip(item: Item.Photo, needW: Int, needH: Int) = readers[item.id]?.current
+                    }
                     ClipEncoder(file, frame.bitmap.width, frame.bitmap.height, ClipEncoder.FPS).use { encoder ->
                         for (f in 0 until count) {
                             coroutineContext.ensureActive()
                             val t = f * 1_000_000L / ClipEncoder.FPS
-                            readers.values.forEach { r ->
-                                r.frameAt(if (r.durationUs > 0) t % r.durationUs else 0L)
+                            // Each clip loops over its own trimmed part.
+                            videos.forEach { v ->
+                                readers.getValue(v.id).frameAt(v.trimStart * 1000L + t % (v.clipLengthMs * 1000L))
                             }
                             frame.draw(renderer, project, index, source)
                             encoder.add(frame.bitmap, t)

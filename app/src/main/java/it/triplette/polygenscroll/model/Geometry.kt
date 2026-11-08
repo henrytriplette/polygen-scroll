@@ -118,6 +118,21 @@ private fun bestSnap(edges: FloatArray, targets: List<Float>, threshold: Float):
     return best
 }
 
+/** Profile grids show every post as a 3:4 tile. */
+const val GRID_ASPECT = 3f / 4f
+
+/** The part of the first panel a profile grid keeps: cropped to 3:4 about its middle. */
+fun Project.gridCrop(): Bounds {
+    val h = height
+    return if (PANEL_W / h > GRID_ASPECT) {
+        val w = h * GRID_ASPECT
+        Bounds((PANEL_W - w) / 2, 0f, (PANEL_W + w) / 2, h)
+    } else {
+        val ch = PANEL_W / GRID_ASPECT
+        Bounds(0f, (h - ch) / 2, PANEL_W, (h + ch) / 2)
+    }
+}
+
 /** Pulls a rotation onto the nearest 45° when it is within `window` degrees of it. */
 fun snapAngle(degrees: Float, window: Float = 3f): Float {
     val nearest = Math.round(degrees / 45f) * 45f
