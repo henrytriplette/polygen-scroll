@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.triplette.polygenscroll.R
+import it.triplette.polygenscroll.data.ProjectStore
 import it.triplette.polygenscroll.data.ThemeMode
 import it.triplette.polygenscroll.model.MAX_PANELS
 import it.triplette.polygenscroll.model.PANEL_W
@@ -104,6 +105,16 @@ fun ScrollsScreen(app: AppState) {
         app.createPhotoDump(uris)
     }
     val imageOnly = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+    // Kept here rather than in the menu, which is gone by the time the file picker answers.
+    var backingUp by rememberSaveable { mutableStateOf<String?>(null) }
+    val pickBackupFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ProjectStore.BACKUP_MIME)) { uri ->
+        val project = app.projects.firstOrNull { it.id == backingUp }
+        backingUp = null
+        if (uri != null && project != null) app.backup(project, uri)
+    }
+    val pickRestore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(app::restore)
+    }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -121,6 +132,10 @@ fun ScrollsScreen(app: AppState) {
                 StartRow("Photo dump", "Up to 40 photos, flowed across the seams") { pickDump.launch(imageOnly) }
                 Spacer(Modifier.height(8.dp))
                 StartRow("From a template", "Pick a layout, then fill it") { app.tab = Tab.TEMPLATES }
+                Spacer(Modifier.height(8.dp))
+                StartRow("Restore a backup", "From this phone or another") {
+                    pickRestore.launch(ZIP_TYPES)
+                }
                 Spacer(Modifier.height(14.dp))
                 SectionHeader("02", "Your scrolls", note = if (app.projects.isEmpty()) null else "%02d".format(app.projects.size))
             }
@@ -134,8 +149,17 @@ fun ScrollsScreen(app: AppState) {
     }
 
     if (showBlank) BlankDialog(app, onDismiss = { showBlank = false })
-    menuFor?.let { ProjectMenu(app, it, onDismiss = { menuFor = null }) }
+    menuFor?.let { project ->
+        ProjectMenu(app, project, onDismiss = { menuFor = null }, onBackup = {
+            menuFor = null
+            backingUp = project.id
+            pickBackupFile.launch(ProjectStore.backupName(project))
+        })
+    }
 }
+
+/** What file managers and Drive call a zip. */
+private val ZIP_TYPES = arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
 
 @Composable
 private fun StartRow(title: String, caption: String, primary: Boolean = false, onClick: () -> Unit) {
@@ -163,7 +187,7 @@ private fun StartRow(title: String, caption: String, primary: Boolean = false, o
 @Composable
 private fun ProjectCard(app: AppState, project: Project, onOpen: () -> Unit, onMenu: () -> Unit) {
     val c = Pg.colors
-    val thumb by produceState<Bitmap?>(null, project.id, project.updatedAt) {
+    val thumb by produceState<Bitmap?>(null, project.id, project.updatedAt, app.thumbnails) {
         value = withContext(Dispatchers.IO) {
             runCatching { BitmapFactory.decodeFile(app.store.thumb(project.id).path) }.getOrNull()
         }
@@ -205,7 +229,7 @@ private fun ProjectCard(app: AppState, project: Project, onOpen: () -> Unit, onM
 }
 
 @Composable
-private fun ProjectMenu(app: AppState, project: Project, onDismiss: () -> Unit) {
+private fun ProjectMenu(app: AppState, project: Project, onDismiss: () -> Unit, onBackup: () -> Unit) {
     val c = Pg.colors
     var renaming by remember { mutableStateOf(false) }
     var confirmingDelete by remember { mutableStateOf(false) }
@@ -248,6 +272,7 @@ private fun ProjectMenu(app: AppState, project: Project, onDismiss: () -> Unit) 
                 PillButton("Open", { app.open(project); onDismiss() }, Modifier.fillMaxWidth(), primary = true)
                 PillButton("Rename", { renaming = true }, Modifier.fillMaxWidth())
                 PillButton("Duplicate", { app.duplicate(project); onDismiss() }, Modifier.fillMaxWidth())
+                PillButton("Back up", onBackup, Modifier.fillMaxWidth())
                 PillButton("Delete", { confirmingDelete = true }, Modifier.fillMaxWidth())
             }
         }
@@ -397,12 +422,16 @@ fun SettingsScreen(app: AppState) {
                 app.settings.ratio = it
             })
         }
-        SettingRow("Your work", "Stays on this phone. No account, no uploads") {}
+        SettingRow("Your work", "Stays on this phone unless you back it up. No account, no uploads") {}
         SettingRow("Fonts", "Open Font License") {
             PillButton("Licences", { licenses = true })
         }
         Spacer(Modifier.height(18.dp))
-        BasicText("v0.1", style = displayStyle(c.textGhost, 26.sp))
+        val context = LocalContext.current
+        val version = remember {
+            runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: ""
+        }
+        BasicText("v$version", style = displayStyle(c.textGhost, 26.sp))
     }
     if (licenses) LicensesLayer(onBack = { licenses = false })
 }

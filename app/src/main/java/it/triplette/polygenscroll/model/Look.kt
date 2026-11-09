@@ -25,10 +25,15 @@ data class Look(
     /** A colour the picture's brightness is toned towards, for sepia or selenium; 0 for none. */
     val tone: Int = 0,
     val toneAmount: Float = 0f,
+    /** 0..1: film grain laid over each frame. */
+    val grain: Float = 0f,
+    /** 0..1: a warm glow bleeding in from one edge of each frame, as from a camera back opened too soon. */
+    val leak: Float = 0f,
 ) {
     val isNone: Boolean get() = copy(name = "") == NONE
 
-    val hasColour: Boolean get() = copy(name = "", vignette = 0f) != NONE
+    /** Whether the colour matrix does anything; the rest is drawn over each frame. */
+    val hasColour: Boolean get() = copy(name = "", vignette = 0f, grain = 0f, leak = 0f) != NONE
 
     /** Row-major 4×5, as android.graphics.ColorMatrix takes it: offsets are in 0..255. */
     fun matrix(): FloatArray {
@@ -57,19 +62,21 @@ data class Look(
 
         /**
          * Looks in the spirit of the classic German rangefinder renderings: deep but open
-         * shadows, restrained colour and a soft vignette, plus the darkroom monochromes.
+         * shadows, restrained colour and a soft vignette, plus the darkroom monochromes. The
+         * film-like ones carry grain; Expired adds a light leak.
          */
         val PRESETS: List<Look> = listOf(
             Look("Classic", contrast = 0.16f, saturation = -0.1f, warmth = 0.06f, vignette = 0.45f),
             Look("Vivid", exposure = 0.04f, contrast = 0.14f, saturation = 0.28f, vignette = 0.2f),
             Look("Natural", contrast = 0.06f, saturation = -0.02f, vignette = 0.2f),
-            Look("Chrome", contrast = 0.22f, saturation = -0.32f, warmth = -0.06f, fade = 0.12f, vignette = 0.3f),
-            Look("Faded", exposure = 0.05f, contrast = -0.08f, saturation = -0.2f, warmth = 0.12f, fade = 0.4f, vignette = 0.15f),
+            Look("Chrome", contrast = 0.22f, saturation = -0.32f, warmth = -0.06f, fade = 0.12f, vignette = 0.3f, grain = 0.2f),
+            Look("Faded", exposure = 0.05f, contrast = -0.08f, saturation = -0.2f, warmth = 0.12f, fade = 0.4f, vignette = 0.15f, grain = 0.25f),
+            Look("Expired", exposure = 0.06f, contrast = -0.04f, saturation = -0.15f, warmth = 0.18f, fade = 0.3f, vignette = 0.25f, grain = 0.35f, leak = 0.55f),
             Look("Teal", contrast = 0.12f, saturation = -0.12f, warmth = -0.25f, fade = 0.08f, vignette = 0.3f),
-            Look("Mono", contrast = 0.12f, saturation = -1f, vignette = 0.35f),
-            Look("Mono HC", exposure = -0.06f, contrast = 0.45f, saturation = -1f, vignette = 0.5f),
-            Look("Selenium", contrast = 0.24f, saturation = -1f, tone = 0xFF9A8FA8.toInt(), toneAmount = 0.55f, vignette = 0.35f),
-            Look("Sepia", contrast = 0.06f, saturation = -1f, fade = 0.12f, tone = 0xFFB89468.toInt(), toneAmount = 0.8f, vignette = 0.3f),
+            Look("Mono", contrast = 0.12f, saturation = -1f, vignette = 0.35f, grain = 0.2f),
+            Look("Mono HC", exposure = -0.06f, contrast = 0.45f, saturation = -1f, vignette = 0.5f, grain = 0.4f),
+            Look("Selenium", contrast = 0.24f, saturation = -1f, tone = 0xFF9A8FA8.toInt(), toneAmount = 0.55f, vignette = 0.35f, grain = 0.25f),
+            Look("Sepia", contrast = 0.06f, saturation = -1f, fade = 0.12f, tone = 0xFFB89468.toInt(), toneAmount = 0.8f, vignette = 0.3f, grain = 0.3f),
             Look("Blue", contrast = 0.1f, saturation = -1f, tone = 0xFF6F8FB8.toInt(), toneAmount = 0.7f, vignette = 0.3f),
         )
     }

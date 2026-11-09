@@ -92,6 +92,56 @@ class RenderTest {
         assertTrue("corner ${Color.red(vignetted.at(12, 12))}", Color.red(vignetted.at(12, 12)) < 150)
     }
 
+    private fun Bitmap.lumaStats(x0: Int, y0: Int, x1: Int, y1: Int): Pair<Double, Double> {
+        val v = ArrayList<Double>()
+        for (y in y0 until y1 step 3) for (x in x0 until x1 step 3) {
+            val p = getPixel(x, y)
+            v += 0.2126 * Color.red(p) + 0.7152 * Color.green(p) + 0.0722 * Color.blue(p)
+        }
+        val mean = v.average()
+        return mean to kotlin.math.sqrt(v.sumOf { (it - mean) * (it - mean) } / v.size)
+    }
+
+    @Test
+    fun grainScattersThePixelsButKeepsTheirAverageAndTheShape() {
+        val grey = flat(Color.rgb(128, 128, 128))
+        val out = render(project(full { copy(shape = FrameShape.OVAL) }, look = Look(grain = 1f)), { _, _, _ -> grey })
+        val (mean, sd) = out.lumaStats(340, 475, 740, 875)
+        assertTrue("mean $mean", abs(mean - 128) < 8)
+        assertTrue("spread $sd", sd > 10)
+        // Grain is part of the print, so it never spills onto the ground outside the oval.
+        assertTrue(out.at(12, 12) == Color.BLACK)
+        // Without grain the same frame is flat.
+        val plain = render(project(full()), { _, _, _ -> grey })
+        assertTrue(plain.lumaStats(340, 475, 740, 875).second < 1)
+    }
+
+    @Test
+    fun aLightLeakWarmsOneEdgeMoreThanTheMiddle() {
+        fun warmth(p: Int) = Color.red(p) - Color.blue(p)
+        // On a dark photo and on a pale one alike, where screen blending had no room left.
+        for (v in listOf(60, 110, 215)) {
+            val grey = flat(Color.rgb(v, v, v))
+            val out = render(project(full(), look = Look(leak = 1f)), { _, _, _ -> grey })
+            val edges = listOf(out.at(20, 675), out.at(1059, 675), out.at(540, 20), out.at(540, 1329)).map(::warmth)
+            val hottest = edges.max()
+            assertTrue("grey $v, edges $edges", hottest > 40)
+            assertTrue("grey $v, middle ${warmth(out.at(540, 675))} vs $hottest", warmth(out.at(540, 675)) < hottest / 2)
+        }
+    }
+
+    @Test
+    fun aCutOutsGrainStaysOnTheSubject() {
+        val subject = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888)
+        Canvas(subject).drawCircle(100f, 100f, 60f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(128, 128, 128) })
+        val cut = Item.Photo("c", Box(540f, 675f, 600f, 600f), file = "c", pw = 200, ph = 200, cutout = true)
+        val out = render(project(cut, look = Look(grain = 1f)), { _, _, _ -> subject })
+        assertTrue("grain on the subject", out.lumaStats(460, 595, 620, 755).second > 10)
+        // Between the disc and the box edge, only the ground.
+        for (x in listOf(540 + 200, 540 + 260, 540 - 240)) assertTrue("x=$x", out.at(x, 675) == Color.BLACK)
+        assertTrue(out.at(540 - 280, 675 - 280) == Color.BLACK)
+    }
+
     @Test
     fun aCutOutsOutlineFollowsTheSubject() {
         // A red disc on transparency, as the segmenter hands back.

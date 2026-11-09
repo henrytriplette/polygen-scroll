@@ -2,6 +2,7 @@ package it.triplette.polygenscroll.ui.editor
 
 import android.graphics.Bitmap
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import androidx.compose.foundation.Canvas
@@ -55,6 +56,7 @@ import it.triplette.polygenscroll.data.filmstrip
 import it.triplette.polygenscroll.model.FrameShape
 import it.triplette.polygenscroll.model.Item
 import it.triplette.polygenscroll.model.Look
+import it.triplette.polygenscroll.render.Film
 import it.triplette.polygenscroll.render.SceneRenderer
 import it.triplette.polygenscroll.ui.components.Caption
 import it.triplette.polygenscroll.ui.components.Kicker
@@ -251,6 +253,8 @@ private fun LookTile(look: Look, sample: Item.Photo?, photos: PreviewPhotos, on:
     val paint = remember(look) {
         Paint(Paint.FILTER_BITMAP_FLAG).apply { if (look.hasColour) colorFilter = ColorMatrixColorFilter(look.matrix()) }
     }
+    val overlayPaint = remember { Paint() }
+    val overlayMatrix = remember { Matrix() }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Canvas(
             Modifier
@@ -269,11 +273,15 @@ private fun LookTile(look: Look, sample: Item.Photo?, photos: PreviewPhotos, on:
                 val s = side / minOf(bitmap.width, bitmap.height)
                 val dw = bitmap.width * s
                 val dh = bitmap.height * s
-                drawContext.canvas.nativeCanvas.drawBitmap(
+                val canvas = drawContext.canvas.nativeCanvas
+                canvas.drawBitmap(
                     bitmap, null,
                     RectF((size.width - dw) / 2, (size.height - dh) / 2, (size.width + dw) / 2, (size.height + dh) / 2),
                     paint,
                 )
+                // Vignette, leak and grain as the frame itself gets them, over the visible square.
+                val tile = RectF(0f, 0f, size.width, size.height)
+                Film.overlays(look, tile, 255, 1f, sample?.id.hashCode(), overlayPaint, overlayMatrix) { canvas.drawRect(tile, it) }
             }
         }
         Spacer(Modifier.height(3.dp))
@@ -296,6 +304,8 @@ private fun LookControls(state: EditorState) {
         SliderRow("Warmth", look.warmth, -1f..1f, { set(look.copy(warmth = it)) }, state::endChange)
         SliderRow("Fade", look.fade, 0f..1f, { set(look.copy(fade = it)) }, state::endChange)
         SliderRow("Vignette", look.vignette, 0f..1f, { set(look.copy(vignette = it)) }, state::endChange)
+        SliderRow("Grain", look.grain, 0f..1f, { set(look.copy(grain = it)) }, state::endChange)
+        SliderRow("Leak", look.leak, 0f..1f, { set(look.copy(leak = it)) }, state::endChange)
         if (look.tone != 0) {
             SliderRow("Tone", look.toneAmount, 0f..1f, { set(look.copy(toneAmount = it)) }, state::endChange)
         }

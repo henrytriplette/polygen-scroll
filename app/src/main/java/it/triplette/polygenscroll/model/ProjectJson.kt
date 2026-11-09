@@ -154,6 +154,8 @@ object ProjectJson {
             put("tone", l.tone)
             put("toneAmount", l.toneAmount.toDouble())
         }
+        if (l.grain > 0f) put("grain", l.grain.toDouble())
+        if (l.leak > 0f) put("leak", l.leak.toDouble())
     }
 
     private fun decodeLook(o: JSONObject) = Look(
@@ -166,6 +168,8 @@ object ProjectJson {
         vignette = o.float("vignette").coerceIn(0f, 1f),
         tone = o.optInt("tone"),
         toneAmount = o.float("toneAmount").coerceIn(0f, 1f),
+        grain = o.float("grain").coerceIn(0f, 1f),
+        leak = o.float("leak").coerceIn(0f, 1f),
     )
 
     private fun JSONObject.float(key: String): Float = optDouble(key, 0.0).toFloat()

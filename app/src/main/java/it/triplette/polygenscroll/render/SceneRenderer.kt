@@ -9,7 +9,6 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
-import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.text.Layout
@@ -239,16 +238,8 @@ class SceneRenderer {
         fillShape(canvas, inner, rect, irx, iry, seed, paint)
         paint.shader = null
         paint.colorFilter = null
-        if (project.look.vignette > 0f) {
-            // Darkens towards the frame's corners, the way an old lens falls off.
-            val reach = kotlin.math.hypot(rect.width(), rect.height()) / 2
-            val edge = (project.look.vignette * VIGNETTE_DARK * alpha).toInt().coerceIn(0, 255)
-            paint.shader = RadialGradient(
-                rect.centerX(), rect.centerY(), reach.coerceAtLeast(1f),
-                intArrayOf(0, 0, edge shl 24), floatArrayOf(0f, 0.42f, 1f), Shader.TileMode.CLAMP,
-            )
-            fillShape(canvas, inner, rect, irx, iry, seed, paint)
-            paint.shader = null
+        Film.overlays(project.look, rect, alpha, outputScale, seed, paint, shaderMatrix) {
+            fillShape(canvas, inner, rect, irx, iry, seed, it)
         }
         if (item.video != null && mode != RenderMode.EXPORT && !playingClip) drawVideoBadge(canvas, outputScale, centred = inner != FrameShape.RECT)
     }
@@ -295,9 +286,24 @@ class SceneRenderer {
             }
         }
         paint.colorFilter = lookFilter(project.look)
-        paint.alpha = alpha
-        stamp(0f, 0f)
-        paint.colorFilter = null
+        val grain = project.look.grain
+        if (grain <= 0f) {
+            paint.alpha = alpha
+            stamp(0f, 0f)
+        } else {
+            // Grain over the subject only: draw it in a layer, then keep just the subject's pixels.
+            val layer = canvas.saveLayerAlpha(cover.left, cover.top, cover.right, cover.bottom, alpha)
+            paint.alpha = 255
+            stamp(0f, 0f)
+            Film.grain(paint, shaderMatrix, grain, 255, outputScale, item.id.hashCode())
+            canvas.drawRect(cover.left, cover.top, cover.right, cover.bottom, paint)
+            paint.reset()
+            paint.isFilterBitmap = true
+            paint.blendMode = android.graphics.BlendMode.DST_IN
+            stamp(0f, 0f)
+            canvas.restoreToCount(layer)
+        }
+        paint.reset()
         canvas.restore()
     }
 
@@ -430,7 +436,6 @@ class SceneRenderer {
         const val SHADOW_BLUR = 0.04f
         const val SHADOW_DROP = 0.018f
         const val SHADOW_REACH = SHADOW_BLUR + SHADOW_DROP
-        const val VIGNETTE_DARK = 0.8f
         const val CUTOUT_OUTLINE_STEPS = 16
         const val CUTOUT_SHADOW_STEPS = 8
 

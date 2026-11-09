@@ -29,14 +29,18 @@ Everything is free and on the device: no account, no uploads, no subscription, n
   torn paper. Mats and shadows follow the shape.
 - **Cut-outs.** Lift the subject out of any photo; it lands exactly over itself, ready to pull
   out of its frame, with an outline and a shadow that follow its edge.
-- **One look for the whole post.** Eleven presets after the classic rangefinder renderings
-  (Classic, Vivid, Natural, Chrome, Faded, Teal, Mono, Mono HC, Selenium, Sepia, Blue), plus
-  exposure, contrast, colour, warmth, fade and vignette. Applied to every photo and clip.
+- **One look for the whole post.** Twelve presets after the classic rangefinder renderings and
+  film stocks (Classic, Vivid, Natural, Chrome, Faded, Expired, Teal, Mono, Mono HC, Selenium,
+  Sepia, Blue), plus exposure, contrast, colour, warmth, fade, vignette, film grain and light
+  leaks. Applied to every photo and clip.
 - **Video in frames.** Any frame takes a clip. Trim it on a filmstrip, play it in the editor and
   preview, and panels with video export as MP4, so a post can mix stills and moving panels.
 - **Seam-aware snapping** to panel edges and centres, the canvas and other items, with guide lines.
 - **Undo and redo** for every change, 200 steps.
 - **Autosave.** Writes are atomic, and the open project comes back after the system kills the app.
+- **Backups.** *Back up* saves a project with its photos and clips as one zip, anywhere the file
+  picker reaches (Drive included); *Restore a backup* brings it back as a new project, on this
+  phone or another.
 - **Swipe preview** of the real panels with clips playing, a strip view, and a **profile grid**
   view that shows the first panel as a 3:4 tile with the part the grid crops away shaded.
 - **Export** as JPG or PNG at 1080 or 1440 wide, to the gallery or the share sheet, with a direct
@@ -73,8 +77,10 @@ Everything is free and on the device: no account, no uploads, no subscription, n
   EGL, which stamps every frame with its exact time. Portrait phone clips are turned upright from
   their rotation tag, and a trimmed clip seeks straight to its start.
 - **Looks cost nothing per pixel.** A look folds into one colour matrix the GPU applies as it
-  draws each photo, plus a radial vignette per frame, so it works the same on stills, playing
-  clips and the export.
+  draws each photo, then vignette, light leak and grain are laid over each frame in its own
+  shape (`render/Film.kt`), so it works the same on stills, playing clips and the export. Grain
+  is one fixed noise tile blended in overlay; on small previews each grain grows to a screen
+  pixel so it doesn't average away.
 - **Cut-outs run on the phone.** ML Kit's subject segmentation finds the subject; its model is
   fetched once by Google Play services, outside this app, and the app holds no internet permission
   (it's stripped from ML Kit's manifest), so photos never leave the device.
@@ -84,7 +90,9 @@ Everything is free and on the device: no account, no uploads, no subscription, n
   live and pushes one entry when the finger lifts.
 - **Projects own their photos.** Each is a folder of `project.json`, `thumb.jpg` and `photos/`.
   Imports are copied in with EXIF rotation baked, so a project needs no gallery permission and never
-  breaks when an original moves. The app asks for no runtime permissions.
+  breaks when an original moves. The app asks for no runtime permissions. A backup is that folder
+  zipped, keeping only the photos the project uses; restoring takes only those names, so a
+  damaged or hand-made zip can't write anywhere else.
 
 ## Layout
 
@@ -130,6 +138,7 @@ on a real phone hasn't been measured.
 - **Per-clip timing.** A panel runs as long as its longest trimmed clip, up to a minute, and
   shorter clips loop; clips can't yet be offset against each other or slowed down.
 - **Cut-outs without Google Play services.** Phones without it get a message instead.
+- **Moving grain.** Grain holds still over a playing clip instead of changing every frame.
 - **Direct posting.** Instagram offers no public way for an app to publish straight to a personal
   account, so the button hands the panels to Instagram's own share screen, in order.
 

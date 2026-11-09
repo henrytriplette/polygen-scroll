@@ -28,6 +28,10 @@ class LookTest {
         assertArrayEquals(floatArrayOf(10f, 120f, 240f), apply(m, 10f, 120f, 240f), 0.001f)
         assertFalse(Look(vignette = 0.5f).hasColour)
         assertFalse(Look(vignette = 0.5f).isNone)
+        // Grain and leaks are drawn over the frame, so they leave the colour matrix alone.
+        assertFalse(Look(grain = 0.5f, leak = 0.5f).hasColour)
+        assertFalse(Look(grain = 0.5f).isNone)
+        assertFalse(Look(leak = 0.5f).isNone)
     }
 
     @Test
@@ -79,7 +83,7 @@ class LookTest {
         Look.PRESETS.forEach { p ->
             assertTrue(p.name, p.name.isNotBlank() && !p.isNone)
             listOf(p.exposure, p.contrast, p.saturation, p.warmth).forEach { assertTrue(p.name, it in -1f..1f) }
-            listOf(p.fade, p.vignette, p.toneAmount).forEach { assertTrue(p.name, it in 0f..1f) }
+            listOf(p.fade, p.vignette, p.toneAmount, p.grain, p.leak).forEach { assertTrue(p.name, it in 0f..1f) }
         }
     }
 

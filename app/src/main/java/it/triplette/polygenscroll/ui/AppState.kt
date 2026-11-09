@@ -4,10 +4,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import it.triplette.polygenscroll.data.BackupUnreadable
 import it.triplette.polygenscroll.data.ClipPlayer
 import it.triplette.polygenscroll.data.CutoutMaker
 import it.triplette.polygenscroll.data.ExportFormat
@@ -56,6 +58,7 @@ class AppState(context: Context) {
     val importer = PhotoImporter(context, store)
     val exporter = Exporter(context.applicationContext, store)
     val cutouts = CutoutMaker(context, store)
+    private val resolver = context.applicationContext.contentResolver
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** Writes never overlap, and they outlive the screen that asked for them. */
@@ -70,6 +73,12 @@ class AppState(context: Context) {
     var projects by mutableStateOf<List<Project>>(emptyList())
         private set
     var loaded by mutableStateOf(false)
+        private set
+    /**
+     * Bumped whenever a thumbnail lands. The list can be read after a project's save but before
+     * its thumbnail is written, and then `updatedAt` alone would never tell a card to look again.
+     */
+    var thumbnails by mutableStateOf(0)
         private set
     var busy by mutableStateOf<String?>(null)
     var notice by mutableStateOf<String?>(null)
@@ -159,6 +168,7 @@ class AppState(context: Context) {
                     store.prunePhotos(project)
                 }
             }
+            thumbnails++
             refresh()
         }
     }
@@ -275,6 +285,45 @@ class AppState(context: Context) {
         scope.launch {
             withContext(writer) { store.delete(project.id) }
             refresh()
+        }
+    }
+
+    /** Writes the project, as last saved, to a file the person picked. A failed backup is removed. */
+    fun backup(project: Project, uri: Uri) {
+        scope.launch {
+            busy = "BACKING UP"
+            val result = runCatching {
+                withContext(writer) {
+                    val latest = store.load(project.id) ?: project
+                    val out = resolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("Could not open that file.")
+                    out.use { store.writeBackup(latest, it) }
+                }
+            }
+            busy = null
+            result.onSuccess { notice = "Backed up ${project.name}." }
+                .onFailure {
+                    withContext(Dispatchers.IO) { runCatching { DocumentsContract.deleteDocument(resolver, uri) } }
+                    notice = "The backup failed: ${it.message ?: "something went wrong"}"
+                }
+        }
+    }
+
+    fun restore(uri: Uri) {
+        scope.launch {
+            busy = "RESTORING"
+            val result = runCatching {
+                withContext(writer) {
+                    val input = resolver.openInputStream(uri) ?: throw java.io.IOException("Could not open that file.")
+                    input.use { store.readBackup(it, store.list()) }
+                }
+            }
+            busy = null
+            result.onSuccess {
+                notice = "Restored ${it.name}."
+                refresh()
+            }.onFailure {
+                notice = if (it is BackupUnreadable) it.message else "Could not restore that backup: ${it.message ?: "something went wrong"}"
+            }
         }
     }
 

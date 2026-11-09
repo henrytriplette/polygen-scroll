@@ -33,7 +33,7 @@ class ModelTest {
         val project = blank.copy(
             ground = Ground(0xFF112233.toInt(), 0xFF445566.toInt(), 45f),
             updatedAt = 1234L,
-            look = Look.PRESETS.first { it.tone != 0 }.copy(exposure = 0.25f),
+            look = Look.PRESETS.first { it.tone != 0 }.copy(exposure = 0.25f, grain = 0.3f, leak = 0.4f),
             items = listOf(
                 Item.Photo(
                     "a", Box(10f, 20f, 300f, 400f, 12f), file = "x.jpg", pw = 800, ph = 600,
