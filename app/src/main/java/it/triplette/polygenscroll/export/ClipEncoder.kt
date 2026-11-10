@@ -19,25 +19,30 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Encodes rendered panels to a silent H.264 MP4. Frames go in through OpenGL rather than a
+ * Encodes rendered panels to an H.264 MP4, with AAC sound when there is any. Frames go in through OpenGL rather than a
  * canvas because only EGL can stamp each frame with its time: the encoder budgets bits per
  * second from those stamps, so frames rendered faster or slower than real time would otherwise
  * come out starved or bloated.
  *
  * Every call must come from the thread that created it.
  */
-class ClipEncoder(
+class ClipEncoder internal constructor(
     file: File,
     private val width: Int,
     private val height: Int,
     private val fps: Int,
     /** Tagged on the file for players to apply, the way phone cameras record portrait clips. */
     rotation: Int = 0,
+    /** Sound already encoded, laid in alongside the frames. */
+    private val audio: EncodedAudio? = null,
 ) : Closeable {
     private val codec: MediaCodec
     private val muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
     private val info = MediaCodec.BufferInfo()
     private var track = -1
+    private var audioTrack = -1
+    private var audioNext = 0
+    private val audioInfo = MediaCodec.BufferInfo()
     private var muxing = false
 
     private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
@@ -166,6 +171,18 @@ class ClipEncoder(
     fun finish() {
         codec.signalEndOfInputStream()
         drain(true)
+        writeAudioUpTo(Long.MAX_VALUE)
+    }
+
+    /** Sound packets go in alongside the frames they play under, so players can stream the file. */
+    private fun writeAudioUpTo(timeUs: Long) {
+        val packets = audio?.packets ?: return
+        if (!muxing) return
+        while (audioNext < packets.size && packets[audioNext].timeUs <= timeUs) {
+            val p = packets[audioNext++]
+            audioInfo.set(0, p.data.size, p.timeUs, p.flags)
+            muxer.writeSampleData(audioTrack, ByteBuffer.wrap(p.data), audioInfo)
+        }
     }
 
     private fun drain(end: Boolean) {
@@ -180,6 +197,7 @@ class ClipEncoder(
                 index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                     check(!muxing) { "Encoder format changed twice" }
                     track = muxer.addTrack(codec.outputFormat)
+                    audio?.let { audioTrack = muxer.addTrack(it.format) }
                     muxer.start()
                     muxing = true
                 }
@@ -191,6 +209,7 @@ class ClipEncoder(
                         buffer.position(info.offset)
                         buffer.limit(info.offset + info.size)
                         muxer.writeSampleData(track, buffer, info)
+                        writeAudioUpTo(info.presentationTimeUs)
                     }
                     codec.releaseOutputBuffer(index, false)
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return

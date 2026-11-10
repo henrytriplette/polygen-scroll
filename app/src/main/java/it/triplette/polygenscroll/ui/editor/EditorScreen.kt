@@ -50,9 +50,12 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import it.triplette.polygenscroll.data.CutoutFailed
 import it.triplette.polygenscroll.data.PreviewPhotos
+import it.triplette.polygenscroll.data.ClipTarget
 import it.triplette.polygenscroll.data.clipTargets
 import it.triplette.polygenscroll.model.FrameShape
 import it.triplette.polygenscroll.model.Item
+import it.triplette.polygenscroll.model.Motion
+import it.triplette.polygenscroll.model.hasMotion
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -106,13 +109,14 @@ fun EditorScreen(app: AppState, initial: Project) {
     // trim handle or a pan settle before decoders restart.
     LaunchedEffect(state, player) {
         snapshotFlow {
-            if (state.playing && !preview && !export) clipTargets(state.project, state.view.visible(), state.view.scale)
-            else emptyList()
+            if (state.playing && !preview && !export) {
+                clipTargets(state.project, state.view.visible(), state.view.scale) to state.project.hasMotion
+            } else emptyList<ClipTarget>() to false
         }
             .distinctUntilChanged()
-            .collectLatest { targets ->
+            .collectLatest { (targets, motion) ->
                 if (targets.isNotEmpty() && player.playing) delay(150)
-                player.play(targets)
+                player.play(targets, motion)
             }
     }
 
@@ -168,6 +172,27 @@ fun EditorScreen(app: AppState, initial: Project) {
                 importInto(uris.take(1)) { imported -> imported.firstOrNull()?.let { state.setPhoto(id, it) } }
             }
             else -> importInto(uris) { state.addPhotos(it) }
+        }
+    }
+
+    val pickMusic = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            state.busy = "IMPORTING MUSIC"
+            try {
+                val picked = app.sounds.import(state.project.id, uri)
+                // A replacement keeps how loud it was and where it played.
+                val before = state.project.soundtrack
+                state.setSoundtrack(before?.let { picked.copy(volume = it.volume, everyPanel = it.everyPanel) } ?: picked)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: it.triplette.polygenscroll.data.SoundUnreadable) {
+                state.notice = e.message
+            } catch (e: Exception) {
+                state.notice = "That music could not be added: ${e.message ?: "unknown error"}"
+            } finally {
+                state.busy = null
+            }
         }
     }
 
@@ -273,7 +298,12 @@ fun EditorScreen(app: AppState, initial: Project) {
 
             state.sheet?.let { sheet ->
                 Box(Modifier.fillMaxWidth().padding(14.dp)) {
-                    SheetContent(sheet, state, photos, resolve = { app.store.photo(state.project.id, it) }, onTrimmed = ::refreshPoster)
+                    SheetContent(
+                        sheet, state, photos,
+                        resolve = { app.store.photo(state.project.id, it) },
+                        onTrimmed = ::refreshPoster,
+                        onPickMusic = { pickMusic.launch(arrayOf("audio/*")) },
+                    )
                 }
                 Hairline()
             }
@@ -345,10 +375,13 @@ private fun SheetContent(
     photos: PreviewPhotos,
     resolve: (String) -> java.io.File,
     onTrimmed: (Item.Photo) -> Unit,
+    onPickMusic: () -> Unit,
 ) {
     val selected = state.selected
     when (sheet) {
         EditorSheet.TRIM -> TrimSheet(state, resolve, onTrimmed)
+        EditorSheet.MOTION -> MotionSheet(state)
+        EditorSheet.SOUND -> SoundSheet(state, resolve, onPickMusic)
         EditorSheet.LOOK -> LookSheet(state, photos)
         EditorSheet.SHAPE -> ShapeSheet(state)
         EditorSheet.STICKERS -> StickerSheet(state)
@@ -400,10 +433,11 @@ private fun MainBar(state: EditorState, onAddPhotos: () -> Unit) {
         SheetChip(state, "Stickers", EditorSheet.STICKERS)
         ToolChip("Frame", { state.addFrame() })
         SheetChip(state, "Look", EditorSheet.LOOK)
+        SheetChip(state, "Sound", EditorSheet.SOUND)
         SheetChip(state, "Ground", EditorSheet.GROUND)
         SheetChip(state, "Panels", EditorSheet.PANELS)
         SheetChip(state, "Layers", EditorSheet.LAYERS)
-        if (state.project.hasVideo) PlayChip(state)
+        if (state.project.hasVideo || state.project.hasMotion) PlayChip(state)
     }
 }
 
@@ -427,8 +461,10 @@ private fun SelectionBar(state: EditorState, item: Item, onReplace: () -> Unit, 
                     ToolChip(if (item.file == null) "Add photo" else "Replace", onReplace)
                     if (item.video != null) {
                         SheetChip(state, "Trim", EditorSheet.TRIM)
-                        PlayChip(state)
+                        ToolChip("Sound", { state.toggleMuted() }, active = !item.muted)
                     }
+                    if (item.file != null) SheetChip(state, "Motion", EditorSheet.MOTION)
+                    if (item.video != null || item.motion != Motion.NONE) PlayChip(state)
                     if (item.file != null) ToolChip("Crop", { state.sheet = null; state.cropping = true })
                     if (item.file != null && item.video == null) ToolChip("Cut out", onCutOut)
                     SheetChip(state, "Shape", EditorSheet.SHAPE)

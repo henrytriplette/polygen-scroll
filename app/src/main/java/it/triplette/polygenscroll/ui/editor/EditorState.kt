@@ -18,6 +18,8 @@ import it.triplette.polygenscroll.model.Look
 import it.triplette.polygenscroll.model.coverRect
 import it.triplette.polygenscroll.model.Item
 import it.triplette.polygenscroll.model.MAX_PANELS
+import it.triplette.polygenscroll.model.Motion
+import it.triplette.polygenscroll.model.Soundtrack
 import it.triplette.polygenscroll.model.PANEL_W
 import it.triplette.polygenscroll.model.Project
 import it.triplette.polygenscroll.model.Ratio
@@ -147,7 +149,7 @@ class Viewport {
     fun visible(): Bounds = Bounds(-x / scale, -y / scale, (size.width - x) / scale, (size.height - y) / scale)
 }
 
-enum class EditorSheet { STICKERS, GROUND, PANELS, LAYERS, FONT, COLOR, OPACITY, CORNERS, BORDER, SPACING, TRIM, LOOK, SHAPE }
+enum class EditorSheet { STICKERS, GROUND, PANELS, LAYERS, FONT, COLOR, OPACITY, CORNERS, BORDER, SPACING, TRIM, LOOK, SHAPE, MOTION, SOUND }
 
 /** What a corner, edge or rotate knob does. */
 enum class Handle { NW, NE, SW, SE, N, S, E, W, ROTATE }
@@ -423,6 +425,19 @@ class EditorState(
     }
 
     fun setShape(shape: FrameShape) = updateSelected { (it as? Item.Photo)?.copy(shape = shape) ?: it }
+
+    // --- motion and sound ---------------------------------------------------------------------
+
+    fun setMotion(motion: Motion) = updateSelected { (it as? Item.Photo)?.copy(motion = motion) ?: it }
+
+    fun setMotionMs(ms: Int) = commit(project.copy(motionMs = ms))
+
+    fun toggleMuted() = updateSelected { (it as? Item.Photo)?.copy(muted = !it.muted) ?: it }
+
+    fun setSoundtrack(soundtrack: Soundtrack?, live: Boolean = false) {
+        val next = project.copy(soundtrack = soundtrack)
+        if (live) live(next) else commit(next)
+    }
 
     /**
      * Puts a cut-out exactly over the subject it came from, one layer above its photo, so it

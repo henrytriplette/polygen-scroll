@@ -20,6 +20,17 @@ object ProjectJson {
             put("angle", p.ground.angle.toDouble())
         })
         if (!p.look.isNone) put("look", encodeLook(p.look))
+        if (p.motionMs != DEFAULT_MOTION_MS) put("motionMs", p.motionMs)
+        p.soundtrack?.let { s ->
+            put("soundtrack", JSONObject().apply {
+                put("file", s.file)
+                put("name", s.name)
+                put("durationMs", s.durationMs)
+                put("startMs", s.startMs)
+                put("volume", s.volume.toDouble())
+                put("everyPanel", s.everyPanel)
+            })
+        }
         put("items", JSONArray().apply { p.items.forEach { put(encodeItem(it)) } })
     }.toString()
 
@@ -40,6 +51,18 @@ object ProjectJson {
             ),
             look = o.optJSONObject("look")?.let(::decodeLook) ?: Look.NONE,
             items = (0 until items.length()).map { decodeItem(items.getJSONObject(it)) },
+            motionMs = o.optInt("motionMs", DEFAULT_MOTION_MS).coerceIn(1_000, MAX_VIDEO_MS),
+            soundtrack = o.optJSONObject("soundtrack")?.let { s ->
+                val duration = s.optInt("durationMs").coerceAtLeast(0)
+                Soundtrack(
+                    file = s.getString("file"),
+                    name = s.optString("name"),
+                    durationMs = duration,
+                    startMs = s.optInt("startMs").coerceIn(0, duration),
+                    volume = s.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f),
+                    everyPanel = s.optBoolean("everyPanel", true),
+                )
+            },
         )
     }
 
@@ -64,9 +87,11 @@ object ProjectJson {
                     put("videoMs", item.videoMs)
                     if (item.trimStart > 0) put("trimStart", item.trimStart)
                     if (item.trimEnd > 0) put("trimEnd", item.trimEnd)
+                    if (item.muted) put("muted", true)
                 }
                 if (item.shape != FrameShape.RECT) put("shape", item.shape.name)
                 if (item.cutout) put("cutout", true)
+                if (item.motion != Motion.NONE) put("motion", item.motion.name)
                 put("zoom", item.zoom.toDouble())
                 put("panX", item.panX.toDouble())
                 put("panY", item.panY.toDouble())
@@ -120,6 +145,8 @@ object ProjectJson {
                 shadow = o.optBoolean("shadow"),
                 shape = enumOr(o.optString("shape"), FrameShape.RECT),
                 cutout = o.optBoolean("cutout"),
+                motion = enumOr(o.optString("motion"), Motion.NONE),
+                muted = o.optBoolean("muted"),
                 opacity = opacity, locked = locked, hidden = hidden,
             )
             "text" -> Item.Text(

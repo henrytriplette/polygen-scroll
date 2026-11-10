@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import it.triplette.polygenscroll.model.Bounds
 import it.triplette.polygenscroll.model.Item
 import it.triplette.polygenscroll.model.Project
+import it.triplette.polygenscroll.model.atMotion
 import it.triplette.polygenscroll.model.coverRect
 import it.triplette.polygenscroll.render.PhotoSource
 import kotlinx.coroutines.CancellationException
@@ -70,10 +71,23 @@ class ClipPlayer(private val scope: CoroutineScope, private val resolve: (String
     @Volatile
     private var clockStart = 0L
 
-    val playing: Boolean get() = streams.isNotEmpty()
+    /** Redraws every frame while photos move, since no decoder is there to do it. */
+    private var ticker: Job? = null
+
+    val playing: Boolean get() = streams.isNotEmpty() || ticker != null
 
     /** The frame showing for this item, if it's one of the clips playing. */
     fun frame(item: Item.Photo): Bitmap? = streams[item.id]?.takeIf { it.target.video == item.video }?.frame
+
+    /**
+     * The project as it shows right now: moving photos part way through their move, which starts
+     * over every motion length, as the exported video does when Instagram loops it.
+     */
+    fun shown(project: Project): Project {
+        if (ticker == null) return project
+        val ms = project.motionMs.coerceAtLeast(1).toLong()
+        return project.atMotion((SystemClock.uptimeMillis() - clockStart).mod(ms) / ms.toFloat())
+    }
 
     /** Draws through `base`, with playing clips in place of their stills. */
     fun over(base: PhotoSource): PhotoSource = object : PhotoSource {
@@ -81,9 +95,12 @@ class ClipPlayer(private val scope: CoroutineScope, private val resolve: (String
         override fun clip(item: Item.Photo, needW: Int, needH: Int) = frame(item)
     }
 
-    /** Plays exactly these, starting any new ones in step with the rest; the others stop. */
-    fun play(targets: List<ClipTarget>) {
-        if (streams.isEmpty()) clockStart = SystemClock.uptimeMillis()
+    /**
+     * Plays exactly these, starting any new ones in step with the rest; the others stop. With
+     * `motion`, moving photos run too, on the same clock.
+     */
+    fun play(targets: List<ClipTarget>, motion: Boolean = false) {
+        if (!playing) clockStart = SystemClock.uptimeMillis()
         val wanted = targets.take(MAX_STREAMS).associateBy { it.id }
         val gone = streams.filter { (id, s) -> wanted[id] != s.target }
         gone.forEach { (id, s) ->
@@ -91,6 +108,18 @@ class ClipPlayer(private val scope: CoroutineScope, private val resolve: (String
             streams.remove(id)
         }
         wanted.forEach { (id, t) -> if (id !in streams) streams[id] = start(t) }
+        if (motion && ticker == null) {
+            ticker = scope.launch(Dispatchers.Main) {
+                while (isActive) {
+                    version++
+                    delay(FRAME_MS)
+                }
+            }
+        } else if (!motion && ticker != null) {
+            ticker?.cancel()
+            ticker = null
+            version++
+        }
         if (gone.isNotEmpty()) version++
     }
 

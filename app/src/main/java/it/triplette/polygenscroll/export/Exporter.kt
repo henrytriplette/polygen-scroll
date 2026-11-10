@@ -15,11 +15,15 @@ import it.triplette.polygenscroll.data.ExportFormat
 import it.triplette.polygenscroll.data.ExportPhotos
 import it.triplette.polygenscroll.data.ProjectStore
 import it.triplette.polygenscroll.data.clipSide
-import it.triplette.polygenscroll.model.Bounds
 import it.triplette.polygenscroll.model.Item
 import it.triplette.polygenscroll.model.PANEL_W
+import it.triplette.polygenscroll.model.PanelPlan
 import it.triplette.polygenscroll.model.Project
+import it.triplette.polygenscroll.model.atMotion
 import it.triplette.polygenscroll.model.coverRect
+import it.triplette.polygenscroll.model.motionAt
+import it.triplette.polygenscroll.model.panelBounds
+import it.triplette.polygenscroll.model.plan
 import it.triplette.polygenscroll.render.PhotoSource
 import it.triplette.polygenscroll.render.RenderMode
 import it.triplette.polygenscroll.render.SceneRenderer
@@ -35,7 +39,6 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.coroutines.coroutineContext
 import kotlin.math.ceil
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 data class ExportOptions(val format: ExportFormat, val width: Int)
@@ -54,8 +57,9 @@ private sealed interface Panel {
  * instead of slicing one giant bitmap, so a 20-panel post never needs a 20-panel allocation and
  * a photo crossing a seam lands on the same pixel from both sides.
  *
- * A panel any video reaches becomes an MP4 as long as its longest clip (up to a minute); shorter
- * clips loop. Videos are always 1080 wide, the most Instagram keeps, and silent.
+ * A panel any clip or moving photo reaches becomes an MP4, as [Project.plan] lays out; with a
+ * soundtrack on every panel, stills do too. Videos are always 1080 wide, the most Instagram keeps,
+ * and carry their clips' sound mixed with the soundtrack.
  */
 class Exporter(private val context: Context, private val store: ProjectStore) {
 
@@ -74,18 +78,17 @@ class Exporter(private val context: Context, private val store: ProjectStore) {
             mkdirs()
         }
         try {
-            for (i in 0 until project.panels) {
+            for (plan in project.plan()) {
+                val i = plan.index
                 coroutineContext.ensureActive()
                 onProgress(ExportProgress(i + 1))
-                val panel = panelBounds(project, i)
-                val videos = clipsIn(project, panel)
-                if (videos.isEmpty()) {
+                if (!plan.video) {
                     still.draw(renderer, project, i, photos)
                     sink(i, Panel.Still(still.bitmap))
                 } else {
                     val frame = clip ?: Frame(VIDEO_WIDTH, project).also { clip = it }
                     val file = File(clipDir, "panel_%02d.mp4".format(i + 1))
-                    encodeClip(project, i, videos, frame, renderer, photos, file) { f ->
+                    encodeClip(project, plan, frame, renderer, photos, file) { f ->
                         onProgress(ExportProgress(i + 1, f))
                     }
                     try {
@@ -116,23 +119,47 @@ class Exporter(private val context: Context, private val store: ProjectStore) {
             canvas.translate(-index * PANEL_W, 0f)
             canvas.clipRect(0f, 0f, project.width, project.height)
             // Only what lands on this panel, so a long post decodes each photo once or twice.
-            renderer.draw(canvas, project, photos, RenderMode.EXPORT, scale, panelBounds(project, index))
+            renderer.draw(canvas, project, photos, RenderMode.EXPORT, scale, project.panelBounds(index))
             canvas.restore()
         }
     }
 
+    /** The sounds under one video panel: its clips' own, unless muted, and the soundtrack. */
+    private fun soundFor(project: Project, plan: PanelPlan, durationUs: Long): EncodedAudio? {
+        val parts = ArrayList<AudioPart>()
+        for (clip in plan.clips) {
+            if (clip.muted) continue
+            val f = store.photo(project.id, clip.video!!)
+            if (!AudioMix.hasAudio(f)) continue
+            parts += AudioPart(f, clip.trimStart * 1000L, clip.clipEndMs * 1000L, clip.trimStart * 1000L, 1f)
+        }
+        val music = project.soundtrack
+        val from = plan.musicFromMs
+        if (music != null && from != null && music.volume > 0f) {
+            val f = store.photo(project.id, music.file)
+            if (f.exists()) parts += AudioPart(f, 0L, music.durationMs * 1000L, from * 1000L, music.volume)
+        }
+        if (parts.isEmpty()) return null
+        val pcm = AudioMix.mix(parts, durationUs) ?: return null
+        return AudioMix.encode(pcm)
+    }
+
     private suspend fun encodeClip(
         project: Project,
-        index: Int,
-        videos: List<Item.Photo>,
+        plan: PanelPlan,
         frame: Frame,
         renderer: SceneRenderer,
         stills: ExportPhotos,
         file: File,
         onFrame: suspend (Float) -> Unit,
     ) {
-        val durationUs = min(videos.maxOf { it.clipLengthMs } * 1000L, MAX_CLIP_US).coerceAtLeast(1)
+        val index = plan.index
+        val videos = plan.clips
+        val durationUs = plan.durationMs * 1000L
         val count = ceil(durationUs * ClipEncoder.FPS / 1_000_000.0).toInt().coerceAtLeast(1)
+        val audio = soundFor(project, plan, count * 1_000_000L / ClipEncoder.FPS)
+        // Nothing changes from frame to frame: draw once and hold it for the panel's length.
+        val still = videos.isEmpty() && !plan.moving
         // EGL and the codecs belong to the thread that made them, so the whole clip stays on one.
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { thread ->
             withContext(thread) {
@@ -147,7 +174,13 @@ class Exporter(private val context: Context, private val store: ProjectStore) {
                         override fun get(file: String, needW: Int, needH: Int) = stills.get(file, needW, needH)
                         override fun clip(item: Item.Photo, needW: Int, needH: Int) = readers[item.id]?.current
                     }
-                    ClipEncoder(file, frame.bitmap.width, frame.bitmap.height, ClipEncoder.FPS).use { encoder ->
+                    if (plan.moving) {
+                        // Both ends of the move first, so each photo decodes once at the largest
+                        // size it reaches instead of again on every frame of a zoom.
+                        frame.draw(renderer, project.atMotion(1f), index, source)
+                        frame.draw(renderer, project.atMotion(0f), index, source)
+                    }
+                    ClipEncoder(file, frame.bitmap.width, frame.bitmap.height, ClipEncoder.FPS, audio = audio).use { encoder ->
                         for (f in 0 until count) {
                             coroutineContext.ensureActive()
                             val t = f * 1_000_000L / ClipEncoder.FPS
@@ -155,7 +188,10 @@ class Exporter(private val context: Context, private val store: ProjectStore) {
                             videos.forEach { v ->
                                 readers.getValue(v.id).frameAt(v.trimStart * 1000L + t % (v.clipLengthMs * 1000L))
                             }
-                            frame.draw(renderer, project, index, source)
+                            if (!still || f == 0) {
+                                val shown = if (plan.moving) project.atMotion(project.motionAt(t / 1000)) else project
+                                frame.draw(renderer, shown, index, source)
+                            }
                             encoder.add(frame.bitmap, t)
                             if (f % 10 == 0) onFrame(f / count.toFloat())
                         }
@@ -272,15 +308,5 @@ class Exporter(private val context: Context, private val store: ProjectStore) {
         const val INSTAGRAM = "com.instagram.android"
         const val VIDEO_WIDTH = 1080
         const val VIDEO_MIME = "video/mp4"
-
-        /** Instagram's limit for a video in a carousel. */
-        const val MAX_CLIP_US = 60_000_000L
     }
 }
-
-private fun panelBounds(project: Project, index: Int) =
-    Bounds(index * PANEL_W, 0f, (index + 1) * PANEL_W, project.height)
-
-/** Visible clips with any part on the panel, shadows aside. */
-internal fun clipsIn(project: Project, panel: Bounds): List<Item.Photo> =
-    project.items.filterIsInstance<Item.Photo>().filter { it.video != null && it.file != null && !it.hidden && it.box.bounds().overlaps(panel) }

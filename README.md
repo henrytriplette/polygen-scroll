@@ -35,6 +35,11 @@ Everything is free and on the device: no account, no uploads, no subscription, n
   leaks. Applied to every photo and clip.
 - **Video in frames.** Any frame takes a clip. Trim it on a filmstrip, play it in the editor and
   preview, and panels with video export as MP4, so a post can mix stills and moving panels.
+- **Motion for stills.** Zoom in or out, or slide left, right, up or down, over 3 to 15 seconds.
+  A moving photo turns its panel into a video, so a post of photos alone can still move.
+- **Sound.** Clips keep their own sound, or mute one from its toolbar. Add music from any audio
+  file, choose where it starts by ear, and it carries on from one video panel to the next as
+  people swipe, under every panel or only the video ones.
 - **Seam-aware snapping** to panel edges and centres, the canvas and other items, with guide lines.
 - **Undo and redo** for every change, 200 steps.
 - **Autosave.** Writes are atomic, and the open project comes back after the system kills the app.
@@ -76,6 +81,14 @@ Everything is free and on the device: no account, no uploads, no subscription, n
   converts only the frames it shows, and feeds the rendered panel to an H.264 encoder through
   EGL, which stamps every frame with its exact time. Portrait phone clips are turned upright from
   their rotation tag, and a trimmed clip seeks straight to its start.
+- **A panel's plan decides what it becomes.** `model/Motion.kt` works out, before anything is
+  drawn, which panels are videos, how long each runs (its longest clip, or the motion length) and
+  where in the music each one picks up. A move is just the photo's own zoom and pan eased over
+  time, so the renderer needs nothing new, and the player's clock drives the same move on screen.
+- **Sound is mixed, then muxed.** `export/AudioMix.kt` decodes each clip's sound and the music with
+  `MediaCodec`, resamples them to 48 kHz stereo, loops trimmed clips and wraps the music round,
+  adds them up (turning the whole mix down if it would clip) and encodes AAC. The video encoder
+  writes those packets alongside the frames they play under.
 - **Looks cost nothing per pixel.** A look folds into one colour matrix the GPU applies as it
   draws each photo, then vignette, light leak and grain are laid over each frame in its own
   shape (`render/Film.kt`), so it works the same on stills, playing clips and the export. Grain
@@ -101,7 +114,7 @@ Everything is free and on the device: no account, no uploads, no subscription, n
 | `model/` | Pure Kotlin: document, JSON, geometry and snapping, auto layout, templates |
 | `render/` | Canvas drawing: scene, stickers and overlays, fonts |
 | `data/` | Project store, photo import and caches, settings |
-| `export/` | Panel rendering, MediaStore saves, share intents |
+| `export/` | Panel rendering, video and sound encoding, MediaStore saves, share intents |
 | `ui/` | Compose screens; `ui/editor/` holds the canvas, its gestures and the sheets |
 
 ## Build
@@ -134,7 +147,9 @@ on a real phone hasn't been measured.
 
 ## Not in this version
 
-- **Sound.** Video panels are silent; Instagram adds music at posting time anyway.
+- **Sound while editing.** The editor and preview play clips silently; *Listen* in the Sound sheet
+  plays the music alone. The mix is only heard in the export.
+- **Sound levels per clip.** A clip's sound is on or off; only the music has a volume.
 - **Per-clip timing.** A panel runs as long as its longest trimmed clip, up to a minute, and
   shorter clips loop; clips can't yet be offset against each other or slowed down.
 - **Cut-outs without Google Play services.** Phones without it get a message instead.

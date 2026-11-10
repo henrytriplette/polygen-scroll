@@ -100,6 +100,10 @@ sealed class Item {
         val shape: FrameShape = FrameShape.RECT,
         /** A subject lifted out of a photo: a transparent PNG whose shadow follows its outline. */
         val cutout: Boolean = false,
+        /** A slow move across the photo, which makes its panel export as a video. */
+        val motion: Motion = Motion.NONE,
+        /** A clip's own sound left out of the export. */
+        val muted: Boolean = false,
         override val opacity: Float = 1f,
         override val locked: Boolean = false,
         override val hidden: Boolean = false,
@@ -113,7 +117,7 @@ sealed class Item {
         fun withContentOf(other: Photo): Photo = copy(
             file = other.file, pw = other.pw, ph = other.ph,
             video = other.video, videoMs = other.videoMs, trimStart = other.trimStart, trimEnd = other.trimEnd,
-            zoom = 1f, panX = 0f, panY = 0f,
+            muted = other.muted, zoom = 1f, panX = 0f, panY = 0f,
         )
     }
 
@@ -176,6 +180,9 @@ data class Project(
     val look: Look = Look.NONE,
     val items: List<Item> = emptyList(),
     val updatedAt: Long = 0L,
+    /** How long a move takes, and how long a panel with no clip runs when it exports as video. */
+    val motionMs: Int = DEFAULT_MOTION_MS,
+    val soundtrack: Soundtrack? = null,
 ) {
     val panelH: Float get() = ratio.panelH
     val width: Float get() = PANEL_W * panels
@@ -187,9 +194,10 @@ data class Project(
     val emptyFrames: List<Item.Photo>
         get() = items.filterIsInstance<Item.Photo>().filter { it.file == null && !it.hidden }
 
-    /** Every file in the project's photo folder that is still in use, clips included. */
+    /** Every file in the project's photo folder that is still in use, clips and music included. */
     val photoFiles: Set<String>
-        get() = items.filterIsInstance<Item.Photo>().flatMap { listOfNotNull(it.file, it.video) }.toSet()
+        get() = items.filterIsInstance<Item.Photo>().flatMap { listOfNotNull(it.file, it.video) }.toSet() +
+            listOfNotNull(soundtrack?.file)
 
     val hasVideo: Boolean get() = items.any { it is Item.Photo && it.video != null && !it.hidden }
 

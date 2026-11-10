@@ -58,6 +58,7 @@ class AppState(context: Context) {
     val importer = PhotoImporter(context, store)
     val exporter = Exporter(context.applicationContext, store)
     val cutouts = CutoutMaker(context, store)
+    val sounds = it.triplette.polygenscroll.data.SoundImporter(context, store)
     private val resolver = context.applicationContext.contentResolver
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 

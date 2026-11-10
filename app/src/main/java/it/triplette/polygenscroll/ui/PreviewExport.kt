@@ -61,10 +61,11 @@ import it.triplette.polygenscroll.model.gridCrop
 import it.triplette.polygenscroll.render.PhotoSource
 import it.triplette.polygenscroll.export.Exporter
 import it.triplette.polygenscroll.export.ExportOptions
-import it.triplette.polygenscroll.export.clipsIn
 import it.triplette.polygenscroll.model.Bounds
 import it.triplette.polygenscroll.model.PANEL_W
 import it.triplette.polygenscroll.model.Project
+import it.triplette.polygenscroll.model.hasMotion
+import it.triplette.polygenscroll.model.plan
 import it.triplette.polygenscroll.render.RenderMode
 import it.triplette.polygenscroll.render.SceneRenderer
 import it.triplette.polygenscroll.ui.components.Caption
@@ -104,6 +105,7 @@ fun PreviewLayer(project: Project, photos: PreviewPhotos, player: ClipPlayer, on
                 STRIP -> clipTargets(project, Bounds(0f, 0f, project.width, project.height), screenPx / PANEL_W / 2)
                 else -> clipTargets(project, panel(0), screenPx / PANEL_W)
             },
+            motion = project.hasMotion,
         )
     }
     DisposableEffect(player) { onDispose { player.stop() } }
@@ -139,7 +141,7 @@ fun PreviewLayer(project: Project, photos: PreviewPhotos, player: ClipPlayer, on
                             save()
                             scale(scale, scale)
                             clipRect(0f, 0f, project.width, project.height)
-                            renderer.draw(this, project, source, RenderMode.EXPORT, outputScale = scale)
+                            renderer.draw(this, player.shown(project), source, RenderMode.EXPORT, outputScale = scale)
                             restore()
                         }
                     }
@@ -157,7 +159,7 @@ fun PreviewLayer(project: Project, photos: PreviewPhotos, player: ClipPlayer, on
                                 translate(-page * PANEL_W, 0f)
                                 clipRect(0f, 0f, project.width, project.height)
                                 val thisPage = Bounds(page * PANEL_W, 0f, (page + 1) * PANEL_W, project.height)
-                                renderer.draw(this, project, source, RenderMode.EXPORT, outputScale = scale, visible = thisPage)
+                                renderer.draw(this, player.shown(project), source, RenderMode.EXPORT, outputScale = scale, visible = thisPage)
                                 restore()
                             }
                         }
@@ -220,7 +222,7 @@ private fun ProfileGrid(
                                     scale(scale, scale)
                                     translate(-crop.left, -crop.top)
                                     clipRect(crop.left, crop.top, crop.right, crop.bottom)
-                                    renderer.draw(this, project, source, RenderMode.EXPORT, outputScale = scale, visible = crop)
+                                    renderer.draw(this, player.shown(project), source, RenderMode.EXPORT, outputScale = scale, visible = crop)
                                     restore()
                                 }
                             }
@@ -245,7 +247,7 @@ private fun ProfileGrid(
                 save()
                 scale(scale, scale)
                 clipRect(0f, 0f, PANEL_W, project.height)
-                renderer.draw(this, project, source, RenderMode.EXPORT, outputScale = scale, visible = Bounds(0f, 0f, PANEL_W, project.height))
+                renderer.draw(this, player.shown(project), source, RenderMode.EXPORT, outputScale = scale, visible = Bounds(0f, 0f, PANEL_W, project.height))
                 restore()
             }
             val shade = Color.Black.copy(alpha = 0.6f)
@@ -355,14 +357,14 @@ fun ExportLayer(app: AppState, project: Project, onBack: () -> Unit) {
                 SettingRow("Panel width", "%d × %.0f px each".format(width, project.height * width / PANEL_W)) {
                     Segmented(listOf(1080 to "1080", 1440 to "1440"), width, { width = it })
                 }
-                val clipPanels = remember(project) {
-                    (0 until project.panels).count { clipsIn(project, Bounds(it * PANEL_W, 0f, (it + 1) * PANEL_W, project.height)).isNotEmpty() }
-                }
-                if (clipPanels > 0) {
+                val videoPanels = remember(project) { project.plan().count { it.video } }
+                if (videoPanels > 0) {
                     Spacer(Modifier.height(12.dp))
                     Caption(
-                        (if (clipPanels == 1) "1 panel has video and" else "$clipPanels panels have video and") +
-                            " will save as MP4: 1080 wide, silent, as long as its longest trimmed clip up to a minute. Shorter clips loop.",
+                        (if (videoPanels == 1) "1 panel will save as MP4" else "$videoPanels panels will save as MP4") +
+                            ": 1080 wide, as long as its longest trimmed clip, or ${project.motionMs / 1000} s for photos, up to a minute. " +
+                            "Shorter clips loop." +
+                            (if (project.soundtrack != null) " The music runs on from one video panel to the next." else ""),
                     )
                 }
                 val empties = project.emptyFrames.size

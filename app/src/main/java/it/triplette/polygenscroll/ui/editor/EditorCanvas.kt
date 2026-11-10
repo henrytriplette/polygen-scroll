@@ -101,7 +101,7 @@ fun EditorCanvas(
             translate(v.x, v.y)
             scale(v.scale, v.scale)
             val inView = Bounds((0f - v.x) / v.scale, (0f - v.y) / v.scale, (size.width - v.x) / v.scale, (size.height - v.y) / v.scale)
-            renderer.draw(this, project, source, RenderMode.EDIT, outputScale = v.scale, visible = inView)
+            renderer.draw(this, player?.shown(project) ?: project, source, RenderMode.EDIT, outputScale = v.scale, visible = inView)
             restore()
 
             // Panel numbers above the canvas, so the current swipe is always known.
