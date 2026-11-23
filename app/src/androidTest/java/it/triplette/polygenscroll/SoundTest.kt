@@ -112,8 +112,9 @@ class SoundTest {
     @Test
     fun aFileWithoutSoundIsSkipped() {
         val silent = File(dir, "silent.mp4")
-        val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
-        ClipEncoder(silent, 64, 64, ClipEncoder.FPS).use { e ->
+        // 128 is the smallest some phones' hardware encoders take (Snapdragon's among them).
+        val bitmap = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+        ClipEncoder(silent, 128, 128, ClipEncoder.FPS).use { e ->
             repeat(5) { e.add(bitmap, it * 33_333L) }
             e.finish()
         }
